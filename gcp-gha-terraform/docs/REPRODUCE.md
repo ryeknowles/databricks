@@ -75,3 +75,19 @@ Each apply is the `apply` workflow (Actions → apply → Run workflow), given t
 
 - **Scale down:** `fe_test_vm` and `fe_runner_nat` back to `false`. The three PSC endpoints are the remaining cost, about $0.01 an hour each.
 - **Tear down** (deliverable E7): run **terraform** with **destroy**; apply the account stack; delete what Databricks left in the project (the `db-<vpc>-<region>-ingress` firewall rules, which block deleting the VPCs, and the `databricks-<workspace-id>` buckets, R10); apply the GCP stack from the same run. Then destroy `bootstrap/` locally, emptying its state bucket first, and delete the project.
+- **Clean up the metastore** (R10): each deleted workspace leaves a catalog, an external location and a storage credential in the Unity Catalog metastore. They're bound to the deleted workspace, so other workspaces don't list them without `--include-unbound`. A metastore admin removes them from any live workspace on the same metastore:
+
+  ```bash
+  # What's left. Repeat for external-locations and storage-credentials.
+  databricks catalogs list --include-unbound
+
+  # Check that each one is bound only to a deleted workspace.
+  databricks workspace-bindings get-bindings catalog <name>
+
+  # Bind it to a live workspace, take ownership, delete.
+  databricks workspace-bindings update-bindings catalog <name>     --json '{"add":[{"workspace_id":<live workspace id>,"binding_type":"BINDING_TYPE_READ_WRITE"}]}'
+  databricks catalogs update <name> --owner <your user name>
+  databricks catalogs delete <name> --force
+  ```
+
+  Delete all the catalogs first, then the external locations (binding type `external_location`), then the storage credentials (`storage_credential`). `--force` deletes whatever a catalog still holds.

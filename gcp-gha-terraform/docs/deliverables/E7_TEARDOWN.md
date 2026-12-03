@@ -45,6 +45,12 @@ After the final teardown, everything else the lab used was deleted; the reposito
 
 SSO on the Databricks account was left on throughout: the account is shared, and no test IdP app or tenant was created (decision D2), so the requirements' step of turning SSO off before deleting the IdP app didn't apply.
 
+## Metastore leftovers, removed later (2026-12-03)
+
+The three teardowns missed objects outside the project. The deleted workspaces had left **6 catalogs, 6 external locations and 7 storage credentials** in the regional Unity Catalog metastore, each bound to a workspace that no longer existed, so the remaining workspaces didn't list them. A metastore admin bound each one to a live workspace, took ownership and deleted it: catalogs first, then external locations, then credentials. The commands are in [REPRODUCE.md](../REPRODUCE.md), section 6.
+
+The metastore also keeps its assignment records for the deleted workspaces. Deleting one through the API fails, because the workspace no longer exists.
+
 ## First teardown, before the rebuild
 
 ### Order and results
@@ -72,4 +78,4 @@ The workspace stack (a cluster policy, a terminated cluster) wasn't destroyed: i
 
 ## Finding
 
-**R10.** Deleting a classic workspace leaves Databricks-created objects in the workspace project: an ingress firewall rule on the workspace's VPC (`db-<vpc>-<region>-ingress`), the workspace's three buckets, three custom roles and their grants. The firewall rule **blocks deleting the VPC**. A teardown needs a cleanup step between the account stack's destroy and the GCP stack's: delete the firewall rule (and, by decision, the buckets, which hold the workspace's system data and default catalog storage). Provisioning also creates a `databricks-compute` service account in the project for cluster nodes, which stays after the workspaces are gone.
+**R10.** Deleting a classic workspace leaves Databricks-created objects in the workspace project: an ingress firewall rule on the workspace's VPC (`db-<vpc>-<region>-ingress`), the workspace's three buckets, three custom roles and their grants. The firewall rule **blocks deleting the VPC**. A teardown needs a cleanup step between the account stack's destroy and the GCP stack's: delete the firewall rule (and, by decision, the buckets, which hold the workspace's system data and default catalog storage). Provisioning also creates a `databricks-compute` service account in the project for cluster nodes, which stays after the workspaces are gone. Outside the project, each workspace's catalog, external location and storage credential stay in the Unity Catalog metastore, and need deleting there.
