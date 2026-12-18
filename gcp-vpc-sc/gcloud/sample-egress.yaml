@@ -1,0 +1,16 @@
+- title: "databricks-managed-resources"
+  egressFrom:
+    identityType: "ANY_IDENTITY"
+  egressTo:
+    resources:
+    - "projects/323146983994"
+    - "projects/68422481410"
+    - "projects/85638097580"
+    - "projects/52212564371"
+    operations:
+    - serviceName: "compute.googleapis.com"
+      methodSelectors:
+      - method: "InstancesService.BulkInsert"
+    - serviceName: "storage.googleapis.com"
+      methodSelectors:
+      - method: "*"

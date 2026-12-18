@@ -1,0 +1,149 @@
+# Serverless compute
+
+Serverless SQL warehouses, notebooks, jobs and pipelines run in Databricks' projects. They're outside your perimeter, so every read of your data needs an ingress rule.
+
+There are two ways to say where they come from. Both are generally available.
+
+| | Option A: serverless folder | Option B: dedicated endpoint |
+|---|---|---|
+| Source in the rule | `folders/507406462483`, or a regional folder | Your endpoint's URI |
+| Who else shares it | Other Databricks customers | Nobody |
+| Plan | Any with serverless compute | Enterprise |
+| Work | One setting | Create an endpoint, admit it, turn it on, attach it to workspaces |
+
+**Start with option A and named service accounts.** Move to option B if your policy forbids admitting shared infrastructure.
+
+Older guides list a *regional serverless project number*, or numbers from a network connectivity configuration. Use the folder instead: Databricks describes it as [a stable folder hierarchy](https://docs.databricks.com/gcp/en/resources/ip-domain-region), and the projects inside it can change.
+
+## Option A: the serverless folder
+
+```hcl
+serverless = {
+  folder_scope = "all"
+  storage_credential_service_accounts = [
+    "db-uc-credential-example@uc-uscentral1.iam.gserviceaccount.com",
+  ]
+  workspace_service_accounts = [
+    "db-1234567890123456@prod-gcp-us-central1.iam.gserviceaccount.com",
+  ]
+}
+```
+
+This adds `databricks-serverless-folder`:
+
+| | |
+|---|---|
+| Who | The service accounts you list |
+| From | `folders/507406462483`, all regions. With `folder_scope = "regional"`, the folder of each region in `regions` |
+| To | Every project in the perimeter |
+| APIs | Cloud Storage, plus BigQuery if `bigquery_federation` is on |
+
+Databricks recommends the all-regions folder. Regional folders are tighter, at the cost of a change when you add a region.
+
+### Which identities?
+
+| Identity | Used for | How to find it |
+|---|---|---|
+| **Storage credential** | Unity Catalog tables, volumes and external locations | Catalog > Connect > Credentials > your credential |
+| **Workspace service account** | The workspace bucket, including Databricks' own maintenance | `db-WORKSPACE_ID@prod-gcp-REGION.iam.gserviceaccount.com` |
+| **BigQuery connection** | BigQuery federation | The `client_email` in the connection's key |
+
+Databricks documents the storage credential as the way to narrow this rule. The workspace service account comes from live testing, described [below](#serverless-runs-even-if-you-only-use-classic).
+
+Remember to add each new storage credential here **before** you use it, or serverless queries on it fail while classic ones work.
+
+### The folder isn't the whole story
+
+The control plane [isn't in the serverless folder](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/serverless-firewall-config). Checking an external location or uploading a file to a volume still comes from the region's control plane projects. The module always adds those rules, so this matters only if you write rules by hand: a folder rule alone gives you queries that work and external locations that fail validation.
+
+## Option B: a dedicated private endpoint
+
+Databricks creates a Private Service Connect endpoint from serverless compute to Google APIs, for your account only. You admit that endpoint instead of the folder.
+
+**You need:** the Enterprise plan on every workspace that uses it, and a Databricks account admin. If the option isn't there, an account admin may have to turn on **Outbound (serverless) GCP Private Link to Google APIs** under **Previews** in the account console.
+
+The order matters. Turning on the endpoint moves serverless traffic to it, so the perimeter must admit it first.
+
+```mermaid
+sequenceDiagram
+  participant D as Databricks account
+  participant P as Your perimeter
+  D->>D: 1. Create the rule (disabled)
+  D-->>D: Wait for ESTABLISHED
+  D->>P: 2. Copy the endpoint URI into serverless.psc_endpoints
+  P-->>P: Wait up to 30 minutes
+  D->>D: 3. Enable the rule, attach it to the workspaces
+  D->>P: 4. Test, then remove folder_scope
+```
+
+**1. Create the endpoint.** In the [account console](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/pl-google-apis), or with [`examples/serverless-psc-endpoint`](../examples/serverless-psc-endpoint):
+
+```bash
+cd examples/serverless-psc-endpoint
+cp terraform.tfvars.example terraform.tfvars   # replace the values
+export DATABRICKS_TF_ENABLED_PF_RESOURCES=databricks_mws_ncc_private_endpoint_rule
+
+terraform init
+terraform apply
+```
+
+The environment variable is required. Without it, the Databricks provider uses an older implementation that doesn't support Google APIs.
+
+A workspace can use only one network connectivity configuration. If it already has one, set `network_connectivity_config_id` to add the endpoint to that one.
+
+Run `terraform apply -refresh-only` until `connection_state` is `ESTABLISHED`.
+
+**2. Admit it.** Put `psc_endpoint_uri` in the perimeter's configuration, and apply. If you're moving from option A, keep `folder_scope` for now:
+
+```hcl
+serverless = {
+  folder_scope  = "all" # remove in step 4
+  psc_endpoints = ["projects/EXAMPLE/global/forwardingRules/EXAMPLE"]
+
+  storage_credential_service_accounts = ["..."]
+  workspace_service_accounts          = ["..."]
+}
+```
+
+Wait up to 30 minutes.
+
+**3. Turn it on.** Set `enabled = true` in the endpoint's `terraform.tfvars` and apply. Then attach the network connectivity configuration to each workspace: account console > **Workspaces** > your workspace > **Update Workspace** > **Network Connectivity Configuration**. Most changes reach serverless compute within 10 minutes, but it [can take up to 24 hours](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/pl-google-apis).
+
+**4. Test, then drop the folder.** Run the serverless tests in [Deploy](deploy.md#3-read-the-dry-run-log). Then try the removal in dry run first:
+
+```hcl
+staged = {
+  remove_rules = ["databricks-serverless-folder"]
+}
+```
+
+A request that still depends on the folder now shows up in the dry-run log. When a full business cycle is clean, delete `folder_scope` and `staged`. Databricks doesn't document whether its background maintenance uses your endpoint, so watch for the workspace service accounts in particular.
+
+### Which Google APIs?
+
+`google_apis` defaults to Cloud Storage. Add `bigquery.googleapis.com` if you federate BigQuery. An empty list covers every API that supports VPC Service Controls.
+
+## Serverless runs even if you only use classic
+
+Databricks runs some maintenance for you on serverless compute:
+
+- [**Predictive optimization**](https://docs.databricks.com/gcp/en/optimizations/predictive-optimization) runs `OPTIMIZE`, `VACUUM` and `ANALYZE` on Unity Catalog managed tables.
+- **Cleanup of dropped managed tables** was seen doing the same in live testing.
+
+In a live perimeter with no serverless rule, both were refused at the workspace bucket. The caller was the workspace service account, `db-WORKSPACE_ID@prod-gcp-REGION`, and the source was a project that isn't on Databricks' list. Queries weren't affected. The signs were a burst of denials that nobody had started, and tables that didn't get optimized.
+
+It can also run in a workspace you didn't expect: any workspace that can see a catalog can be chosen.
+
+Choose one:
+
+| Choice | How |
+|---|---|
+| **Let it run** (recommended) | Set `serverless` with `folder_scope`, and list only `workspace_service_accounts` and the storage credentials of your managed catalogs |
+| Don't run it | [Turn off predictive optimization](https://docs.databricks.com/gcp/en/optimizations/predictive-optimization) for the account, catalog or schema. Dropped tables may still be cleaned up this way |
+| Run it somewhere else | [Bind the catalog](https://docs.databricks.com/gcp/en/catalogs/binding) to a workspace that does have serverless access |
+
+## Other resources
+
+Serverless compute reaches things that aren't Google APIs, such as a Cloud SQL database or a SaaS service, from [published IP addresses](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/serverless-firewall-config#outbound-ip-addresses-for-other-resources) or through private endpoints. The perimeter isn't involved. Those addresses change, and Databricks asks you to automate the update.
+
+To control where serverless compute can **send** data, use [serverless egress control](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/network-policies). Your perimeter can't.

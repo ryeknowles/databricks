@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Runs every test. Needs Terraform 1.9 or later and Python 3.10 or later.
+# Uses no credentials and creates nothing.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+# Share one copy of each provider between the folders.
+export TF_PLUGIN_CACHE_DIR="${TF_PLUGIN_CACHE_DIR:-$PWD/.terraform-cache}"
+mkdir -p "$TF_PLUGIN_CACHE_DIR"
+PYTHON="${PYTHON:-$(command -v python3 || command -v python)}"
+logs="$(mktemp -d)"
+trap 'rm -rf "$logs"' EXIT
+
+echo "Formatting"
+terraform fmt -check -recursive || exit 1
+
+# One folder at a time: the shared plugin cache isn't safe to fill in parallel.
+echo "Initializing"
+for folder in modules/*/ template examples/*/; do
+  terraform -chdir="$folder" init -backend=false -input=false -no-color >"$logs/init" 2>&1 || { cat "$logs/init"; exit 1; }
+done
+
+run() { # name, command...
+  local name="$1"; shift
+  if "$@" >"$logs/$name" 2>&1; then echo "  ok    $name"; else echo "  FAIL  $name"; cat "$logs/$name"; return 1; fi
+}
+export -f run
+export logs PYTHON
+
+echo "Testing"
+{
+  for folder in modules/*/; do echo "run validate-$(basename "$folder") terraform -chdir=$folder validate -no-color"; done
+  echo "run module-rules terraform -chdir=modules/databricks-vpc-sc test -no-color"
+  echo "run template terraform -chdir=template test -no-color -var-file=terraform.tfvars.example"
+  for file in template/use-cases/*.tfvars; do
+    name="$(basename "$file")"
+    echo "run use-case-${name%.tfvars} terraform -chdir=template test -no-color -var-file=terraform.tfvars.example -var-file=use-cases/$name"
+  done
+  for folder in examples/*/; do echo "run example-$(basename "$folder") terraform -chdir=$folder test -no-color -var-file=terraform.tfvars.example"; done
+  for file in tests/test_*.py; do echo "run $(basename "$file" .py) $PYTHON $file"; done
+} | xargs -P 4 -I{} bash -c '{}' || { echo "Some checks failed."; exit 1; }
+echo "All checks passed."

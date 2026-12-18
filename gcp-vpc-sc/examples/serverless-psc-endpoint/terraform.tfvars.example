@@ -1,0 +1,6 @@
+databricks_account_id = "00000000-0000-0000-0000-000000000000"
+region                = "us-central1"
+google_apis           = ["storage.googleapis.com"]
+
+# Uncomment after the perimeter admits the endpoint's URI.
+# enabled = true

@@ -1,0 +1,17 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+__pycache__/
+*.pyc
+
+# Your own values. The example files are committed, these are not.
+terraform.tfvars
+*.auto.tfvars
+/out/
+.env
+/.terraform-cache/
+
+# Commit this one in your own copy of template/. Here it would pin a platform.
+.terraform.lock.hcl

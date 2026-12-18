@@ -1,0 +1,110 @@
+# VPC Service Controls for Databricks on Google Cloud
+
+A Terraform template and guide for putting Databricks and its data behind a [VPC Service Controls](https://cloud.google.com/vpc-service-controls/docs/overview) perimeter, for classic and serverless compute.
+
+With a perimeter in place, a stolen key or an over-broad IAM grant isn't enough to read your buckets. The request must also come from somewhere you allow. Databricks runs partly outside your projects, so the perimeter needs rules for it. This repository builds those rules, tests them without blocking anything, and then enforces them.
+
+```mermaid
+flowchart LR
+  subgraph dbx["Databricks' Google Cloud projects"]
+    cp["Control plane and<br/>Unity Catalog"]
+    sl["Serverless compute"]
+    assets["Runtime images and<br/>managed files"]
+  end
+  subgraph perimeter["Your perimeter"]
+    direction TB
+    vpc["Your VPC<br/>classic clusters"]
+    ws[("Workspace bucket")]
+    data[("Data lake<br/>buckets, BigQuery")]
+  end
+  people["Admins and CI/CD"]
+  thief["Stolen credential,<br/>any other network"]
+
+  cp -- "ingress rule" --> ws
+  cp -- "ingress rule" --> data
+  sl -- "ingress rule" --> data
+  people -- "ingress rule" --> data
+  vpc -- "egress rule" --> assets
+  vpc -- "no rule needed" --> data
+  thief -. "refused" .-> data
+```
+
+## Start here
+
+| You want to | Read |
+|---|---|
+| Understand what a perimeter does, and what it doesn't | [Concepts](docs/concepts.md) |
+| Gather what you need and make three decisions | [Plan](docs/plan.md) |
+| Deploy it: dry run, test, enforce, roll back | [Deploy](docs/deploy.md) |
+| See the rules for clusters in your VPC | [Classic compute](docs/classic.md) |
+| See the rules for serverless, and choose between its two options | [Serverless compute](docs/serverless.md) |
+| Copy the configuration for a specific case | [Use cases](docs/use-cases.md) |
+| Fix a `Request is prohibited by organization's policy` error | [Troubleshooting](docs/troubleshooting.md) |
+| Keep it working after launch | [Operate](docs/operate.md) |
+| Look up a project number or folder ID | [Regions](docs/regions.md) |
+
+## Quick start
+
+This creates a perimeter in **dry run**. It logs what would be blocked, and blocks nothing.
+
+You need Terraform 1.9 or later, the Access Context Manager Admin role on your Google Cloud organization, and the [project numbers](docs/plan.md#2-fill-in-the-worksheet) of your Databricks projects.
+
+```bash
+git clone https://github.com/ryeknowles/databricks-gcp-vpc-sc.git
+cd databricks-gcp-vpc-sc/template
+cp terraform.tfvars.example terraform.tfvars   # then replace every value
+
+gcloud auth application-default login
+terraform init
+terraform plan -out=plan
+terraform apply plan
+```
+
+Then use Databricks normally for a few days, [read the dry-run log](docs/deploy.md#3-read-the-dry-run-log), fix what it shows, and [enforce](docs/deploy.md#5-enforce).
+
+No Terraform? [`scripts/render_gcloud.py`](scripts/render_gcloud.py) writes the same rules as YAML and prints the `gcloud` commands. See [Deploy with gcloud](docs/deploy.md#deploy-with-gcloud).
+
+## Use cases
+
+Each has a ready-made block for `terraform.tfvars`.
+
+| Use case | Configuration |
+|---|---|
+| [Classic compute only](docs/use-cases.md#classic-compute-only) | [`classic-only.tfvars`](template/use-cases/classic-only.tfvars) |
+| [Classic and serverless](docs/use-cases.md#classic-and-serverless) | [`classic-and-serverless.tfvars`](template/use-cases/classic-and-serverless.tfvars) |
+| [Serverless only](docs/use-cases.md#serverless-only) | [`serverless-only.tfvars`](template/use-cases/serverless-only.tfvars) |
+| [Serverless through a dedicated endpoint](docs/use-cases.md#serverless-through-a-dedicated-endpoint) | [`serverless-private-endpoint.tfvars`](template/use-cases/serverless-private-endpoint.tfvars) |
+| [Data lake in its own perimeter](docs/use-cases.md#data-lake-in-its-own-perimeter) | [`examples/separate-data-perimeter`](examples/separate-data-perimeter) |
+| [BigQuery federation](docs/use-cases.md#bigquery-federation) | [`bigquery-federation.tfvars`](template/use-cases/bigquery-federation.tfvars) |
+| [Customer-managed keys in another project](docs/use-cases.md#customer-managed-keys-in-another-project) | [`cmek-in-another-project.tfvars`](template/use-cases/cmek-in-another-project.tfvars) |
+| [Audit log delivery](docs/use-cases.md#audit-log-delivery) | [`audit-log-delivery.tfvars`](template/use-cases/audit-log-delivery.tfvars) |
+| [People and pipelines](docs/use-cases.md#people-and-pipelines) | [`people-and-pipelines.tfvars`](template/use-cases/people-and-pipelines.tfvars) |
+| [BI tools and Cloud Fetch](docs/use-cases.md#bi-tools-and-cloud-fetch) | [`bi-tools-cloud-fetch.tfvars`](template/use-cases/bi-tools-cloud-fetch.tfvars) |
+| [Creating workspaces inside the perimeter](docs/use-cases.md#creating-workspaces-inside-the-perimeter) | [`create-workspaces.tfvars`](template/use-cases/create-workspaces.tfvars) |
+| [Sharing data with other organizations](docs/use-cases.md#sharing-data-with-other-organizations) | Guidance only |
+
+## What's in the repository
+
+| Path | What it is |
+|---|---|
+| [`template/`](template) | The configuration to copy: one perimeter, its rules, and an alert |
+| [`modules/databricks-vpc-sc/`](modules/databricks-vpc-sc) | The perimeter module. It knows Databricks' project numbers for all 15 regions and rejects common mistakes at plan time |
+| [`modules/violation-alerts/`](modules/violation-alerts) | Collects denials in a log bucket outside the perimeter, and emails you |
+| [`modules/serverless-psc-endpoint/`](modules/serverless-psc-endpoint) | A private endpoint from serverless compute to Google APIs |
+| [`examples/`](examples) | Two perimeters, and the serverless endpoint |
+| [`scripts/summarize_violations.py`](scripts/summarize_violations.py) | Groups the denial log and says what each group probably is |
+| [`scripts/render_gcloud.py`](scripts/render_gcloud.py) | The same rules as YAML, for `gcloud` |
+| [`scripts/update_regions.py`](scripts/update_regions.py) | Rereads Databricks' page of project numbers. A weekly workflow runs it and fails if they changed |
+| [`scripts/check.sh`](scripts/check.sh) | Runs every test, without credentials |
+
+## Before you rely on it
+
+- **Start in dry run, whatever this guide says.** Databricks' documentation says the controls a deployment needs [vary and can change over time](https://docs.databricks.com/gcp/en/lakehouse-architecture/deployment-guide/network), and that it doesn't offer a fixed least-privilege configuration with an SLA. Your dry-run log is the real test.
+- **Not everything here has been tested live.** [TESTING.md](TESTING.md) says what was tested, what comes from documentation only, and what's narrower than Databricks' own example.
+- This is a community project. It isn't an official Databricks or Google product, and neither supports it.
+
+## Sources and credit
+
+The rules follow Databricks' documentation for [classic compute](https://docs.databricks.com/gcp/en/security/network/classic/private-service-connect), [serverless folder IDs](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/serverless-firewall-config) and [private connectivity to Google APIs](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/pl-google-apis), and Google's [ingress and egress rule reference](https://cloud.google.com/vpc-service-controls/docs/ingress-egress-rules). The project was prompted by [Bhavin Kukadia's VPC-SC guide](https://github.com/bhavink/databricks/blob/master/gcpdb4u/security/Configure-VPC-SC.md).
+
+[MIT license](LICENSE)

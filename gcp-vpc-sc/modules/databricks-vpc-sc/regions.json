@@ -1,0 +1,344 @@
+{
+  "source": "https://docs.databricks.com/gcp/en/resources/ip-domain-region",
+  "all_regions_serverless_folder": "507406462483",
+  "regions": {
+    "asia-northeast1": {
+      "control_plane_projects": [
+        "76016113524",
+        "758372176987"
+      ],
+      "asset_projects": [
+        "323146983994"
+      ],
+      "unity_catalog_projects": [
+        "923768640139"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "682883591785",
+        "693491988820",
+        "889794603906"
+      ],
+      "system_tables_projects": [
+        "68598579867"
+      ],
+      "serverless_folder": "540117023224"
+    },
+    "asia-south1": {
+      "control_plane_projects": [
+        "330071231143",
+        "631686578243"
+      ],
+      "asset_projects": [
+        "323146983994"
+      ],
+      "unity_catalog_projects": [
+        "570609266169"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "112010197761",
+        "682883591785",
+        "889794603906"
+      ],
+      "system_tables_projects": [
+        "68598579867"
+      ],
+      "serverless_folder": "929253313394"
+    },
+    "asia-southeast1": {
+      "control_plane_projects": [
+        "163855694937",
+        "1034099807081"
+      ],
+      "asset_projects": [
+        "323146983994"
+      ],
+      "unity_catalog_projects": [
+        "997754390120"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "682883591785",
+        "693491988820",
+        "889794603906"
+      ],
+      "system_tables_projects": [
+        "68598579867"
+      ],
+      "serverless_folder": "159088251618"
+    },
+    "australia-southeast1": {
+      "control_plane_projects": [
+        "890675851652",
+        "857749035294"
+      ],
+      "asset_projects": [
+        "323146983994"
+      ],
+      "unity_catalog_projects": [
+        "1098168977388"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "450704425940",
+        "682883591785",
+        "889794603906"
+      ],
+      "system_tables_projects": [
+        "68598579867"
+      ],
+      "serverless_folder": "917236902059"
+    },
+    "europe-west1": {
+      "control_plane_projects": [
+        "623104702041",
+        "539637529424"
+      ],
+      "asset_projects": [
+        "323146983994"
+      ],
+      "unity_catalog_projects": [
+        "837221441770"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "15353312707",
+        "682883591785",
+        "889794603906"
+      ],
+      "system_tables_projects": [
+        "68598579867"
+      ],
+      "serverless_folder": "407200780535"
+    },
+    "europe-west2": {
+      "control_plane_projects": [
+        "204760216014",
+        "374166936325"
+      ],
+      "asset_projects": [
+        "323146983994"
+      ],
+      "unity_catalog_projects": [
+        "751957430136"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "15353312707",
+        "682883591785",
+        "889794603906"
+      ],
+      "system_tables_projects": [
+        "68598579867"
+      ],
+      "serverless_folder": "741389509374"
+    },
+    "europe-west3": {
+      "control_plane_projects": [
+        "622303457766",
+        "281723498678"
+      ],
+      "asset_projects": [
+        "323146983994"
+      ],
+      "unity_catalog_projects": [
+        "691428682010"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "15353312707",
+        "682883591785",
+        "889794603906"
+      ],
+      "system_tables_projects": [
+        "68598579867"
+      ],
+      "serverless_folder": "109547703180"
+    },
+    "me-central2": {
+      "control_plane_projects": [
+        "762672234140",
+        "440105855710"
+      ],
+      "asset_projects": [
+        "643670579914"
+      ],
+      "unity_catalog_projects": [
+        "624668677403"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "682883591785",
+        "889794603906"
+      ],
+      "system_tables_projects": [
+        "68598579867"
+      ],
+      "serverless_folder": "1009939514666"
+    },
+    "northamerica-northeast1": {
+      "control_plane_projects": [
+        "878472879812",
+        "67008890036"
+      ],
+      "asset_projects": [
+        "323146983994"
+      ],
+      "unity_catalog_projects": [
+        "262684322583"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "510009392761",
+        "682883591785",
+        "889794603906"
+      ],
+      "system_tables_projects": [
+        "68598579867"
+      ],
+      "serverless_folder": "369628327397"
+    },
+    "southamerica-east1": {
+      "control_plane_projects": [
+        "299178298712",
+        "120952445555"
+      ],
+      "asset_projects": [
+        "323146983994"
+      ],
+      "unity_catalog_projects": [
+        "974325785393"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "682883591785",
+        "886671671450",
+        "889794603906"
+      ],
+      "system_tables_projects": [
+        "68598579867"
+      ],
+      "serverless_folder": "192086633490"
+    },
+    "us-central1": {
+      "control_plane_projects": [
+        "68422481410",
+        "85638097580",
+        "52212564371"
+      ],
+      "asset_projects": [
+        "323146983994"
+      ],
+      "unity_catalog_projects": [
+        "683414710976"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "682883591785",
+        "889794603906"
+      ],
+      "system_tables_projects": [
+        "68598579867"
+      ],
+      "serverless_folder": "56286946935"
+    },
+    "us-east1": {
+      "control_plane_projects": [
+        "51066298900",
+        "126331279425"
+      ],
+      "asset_projects": [
+        "323146983994"
+      ],
+      "unity_catalog_projects": [
+        "234110679923"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "682883591785",
+        "889794603906"
+      ],
+      "system_tables_projects": [
+        "68598579867"
+      ],
+      "serverless_folder": "63945334897"
+    },
+    "us-east4": {
+      "control_plane_projects": [
+        "121886670913",
+        "263270992834"
+      ],
+      "asset_projects": [
+        "323146983994"
+      ],
+      "unity_catalog_projects": [
+        "522339604799"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "682883591785",
+        "889794603906"
+      ],
+      "system_tables_projects": [
+        "68598579867"
+      ],
+      "serverless_folder": "324972772890"
+    },
+    "us-west1": {
+      "control_plane_projects": [
+        "646990673688",
+        "121996733804"
+      ],
+      "asset_projects": [
+        "323146983994"
+      ],
+      "unity_catalog_projects": [
+        "563665329883"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "682883591785",
+        "889794603906"
+      ],
+      "system_tables_projects": [
+        "68598579867"
+      ],
+      "serverless_folder": "795760445277"
+    },
+    "us-west4": {
+      "control_plane_projects": [
+        "321004414578",
+        "863141203972"
+      ],
+      "asset_projects": [
+        "323146983994"
+      ],
+      "unity_catalog_projects": [
+        "543816255200"
+      ],
+      "audit_log_projects": [
+        "68422481410",
+        "85638097580",
+        "682883591785",
+        "889794603906"
+      ],
+      "system_tables_projects": [],
+      "serverless_folder": "386296791788"
+    }
+  }
+}

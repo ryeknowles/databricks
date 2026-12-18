@@ -1,0 +1,23 @@
+admin_project_id = "my-security-admin"
+access_policy_id = "123456789"
+regions          = ["us-central1"]
+
+vpc_host_project_number   = "111111111111"
+workspace_project_numbers = ["222222222222"]
+data_project_numbers      = ["333333333333"]
+data_services             = ["storage.googleapis.com", "bigquery.googleapis.com"]
+
+serverless = {
+  folder_scope = "all"
+  storage_credential_service_accounts = [
+    "db-uc-credential-example@uc-uscentral1.iam.gserviceaccount.com",
+  ]
+  workspace_service_accounts = [
+    "db-1234567890123456@prod-gcp-us-central1.iam.gserviceaccount.com",
+  ]
+}
+
+enforce = {
+  compute = false
+  data    = false
+}
