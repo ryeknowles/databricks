@@ -31,9 +31,9 @@ If you don't use serverless, read [Serverless runs even if you only use classic]
 
 ### Which APIs to protect?
 
-**Recommended: the default list**, which is the one in Databricks' example rules: Cloud Storage, BigQuery, Compute Engine, Cloud KMS, IAM, Cloud Logging, Service Usage and Resource Manager. Add more later, through a dry run.
+**Recommended: the default list**, which holds the APIs that Databricks' example ingress rule allows: Cloud Storage, BigQuery, Compute Engine, Cloud KMS, IAM, Cloud Logging, Service Usage and Resource Manager. Add more later, through a dry run.
 
-Protecting Cloud Logging, Resource Manager and Service Usage affects people as well as Databricks: the Google Cloud console calls them on nearly every page. If that's too much at first, start with `storage.googleapis.com` and `bigquery.googleapis.com`, which hold the data.
+Protecting Cloud Logging, Resource Manager and Service Usage affects people as well as Databricks: the Google Cloud console calls them on many pages. If that's too much at first, start with `storage.googleapis.com` and `bigquery.googleapis.com`, which hold the data.
 
 ## 2. Fill in the worksheet
 
@@ -55,7 +55,7 @@ gcloud projects describe PROJECT_ID --format='value(projectNumber)'
 ```
 
 - **Shared VPC:** put the host project in the same perimeter as its service projects. Google warns that requests can [fail otherwise](https://cloud.google.com/vpc-service-controls/docs/troubleshooting).
-- **The perimeter covers whole projects**, not VPCs. Everything else in these projects is affected too. Look for other workloads in them now.
+- **This template's perimeter holds whole projects.** Everything else in these projects is affected too. Look for other workloads in them now.
 - **Never include the project with your Terraform state.** If the perimeter blocks the state bucket, Terraform can't undo it. `excluded_project_numbers` makes the plan fail if someone tries.
 - **Keep the admin project outside.** People who are locked out need to read the denial log.
 
@@ -103,7 +103,7 @@ The dry run finds the rest.
 
 | Task | Role | On |
 |---|---|---|
-| Create perimeters and access levels | Access Context Manager Admin (`roles/accesscontextmanager.policyAdmin`) | The organization. Organization Owner doesn't include it |
+| Create perimeters and access levels | Access Context Manager Admin (`roles/accesscontextmanager.policyAdmin`) | The organization. Organization Administrator (`roles/resourcemanager.organizationAdmin`) doesn't include it |
 | Use the admin project for API quota | Service Usage Consumer (`roles/serviceusage.serviceUsageConsumer`) | The admin project |
 | Collect denials (optional) | Logs Configuration Writer (`roles/logging.configWriter`) | The organization |
 | Create the log bucket and alert (optional) | Logs Configuration Writer, Monitoring Editor, Project IAM Admin | The admin project |
@@ -122,11 +122,13 @@ Check whether you already have an access policy, and note its number:
 gcloud access-context-manager policies list --organization=ORGANIZATION_NUMBER
 ```
 
-If someone else in your company runs VPC Service Controls, talk to them now. Your projects may already be in a perimeter, and the template's policy would collide with theirs:
+If someone else in your company runs VPC Service Controls, talk to them now. Your projects may already be in a perimeter:
 
 ```bash
 gcloud access-context-manager perimeters list --policy=POLICY_NUMBER \
   --format='table(name.basename(), status.resources.list())'
 ```
+
+If they are, the template can't put them in a second one. [Add the rules to the existing perimeter](deploy.md#add-the-rules-to-a-perimeter-you-already-have) instead.
 
 Next: [Deploy](deploy.md)

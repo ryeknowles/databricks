@@ -13,7 +13,7 @@ There are two ways to say where they come from. Both are generally available.
 
 **Start with option A and named service accounts.** Move to option B if your policy forbids admitting shared infrastructure.
 
-Older guides list a *regional serverless project number*, or numbers from a network connectivity configuration. Use the folder instead: Databricks describes it as [a stable folder hierarchy](https://docs.databricks.com/gcp/en/resources/ip-domain-region), and the projects inside it can change.
+Some guides list a *regional serverless project number*, or numbers from a network connectivity configuration. The example rule on Databricks' [classic Private Service Connect page](https://docs.databricks.com/gcp/en/security/network/classic/private-service-connect#configure-vpc-service-controls-optional) still does. Use the folder instead: folder IDs [replaced the project numbers](https://docs.databricks.com/gcp/en/release-notes/product/2026/december) when they became generally available, and Databricks describes them as [a stable folder hierarchy](https://docs.databricks.com/gcp/en/resources/ip-domain-region).
 
 ## Option A: the serverless folder
 
@@ -38,7 +38,7 @@ This adds `databricks-serverless-folder`:
 | To | Every project in the perimeter |
 | APIs | Cloud Storage, plus BigQuery if `bigquery_federation` is on |
 
-Databricks recommends the all-regions folder. Regional folders are tighter, at the cost of a change when you add a region.
+Databricks recommends the all-regions folder. Regional folders are tighter, at the cost of a change when you add a region, but they haven't been tested in a live perimeter. If you use them, prove them in dry run before you enforce.
 
 ### Which identities?
 
@@ -130,9 +130,9 @@ Databricks runs some maintenance for you on serverless compute:
 - [**Predictive optimization**](https://docs.databricks.com/gcp/en/optimizations/predictive-optimization) runs `OPTIMIZE`, `VACUUM` and `ANALYZE` on Unity Catalog managed tables.
 - **Cleanup of dropped managed tables** was seen doing the same in live testing.
 
-In a live perimeter with no serverless rule, both were refused at the workspace bucket. The caller was the workspace service account, `db-WORKSPACE_ID@prod-gcp-REGION`, and the source was a project that isn't on Databricks' list. Queries weren't affected. The signs were a burst of denials that nobody had started, and tables that didn't get optimized.
+In a live perimeter with no serverless rule, both were refused at the workspace bucket. The caller was the workspace service account, `db-WORKSPACE_ID@prod-gcp-REGION`, and the source was a project that isn't on Databricks' list. Queries on classic compute weren't affected. The signs were a burst of denials that nobody had started, and tables that didn't get optimized.
 
-It can also run in a workspace you didn't expect: any workspace that can see a catalog can be chosen.
+Databricks doesn't document which workspace's serverless compute runs it, so admit it for every workspace that can see your managed catalogs.
 
 Choose one:
 
@@ -140,7 +140,6 @@ Choose one:
 |---|---|
 | **Let it run** (recommended) | Set `serverless` with `folder_scope`, and list only `workspace_service_accounts` and the storage credentials of your managed catalogs |
 | Don't run it | [Turn off predictive optimization](https://docs.databricks.com/gcp/en/optimizations/predictive-optimization) for the account, catalog or schema. Dropped tables may still be cleaned up this way |
-| Run it somewhere else | [Bind the catalog](https://docs.databricks.com/gcp/en/catalogs/binding) to a workspace that does have serverless access |
 
 ## Other resources
 

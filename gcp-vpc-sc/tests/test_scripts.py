@@ -5,6 +5,7 @@ import io
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -70,6 +71,11 @@ class SummarizeViolations(unittest.TestCase):
         self.assertIn("2 groups of denials in 4 log entries", text)
         self.assertLess(text.index("3x  dry run"), text.index("1x  dry run"))
 
+    def test_system_tables_account_isnt_a_storage_credential(self):
+        text = summarize([denial("ingress", "db-uc-storage-abc-def@uc-uscentral1.iam.gserviceaccount.com", "projects/900000000001")]).stdout.decode()
+        self.assertIn("(Databricks Unity Catalog service account)", text)
+        self.assertNotIn("(storage credential)", text)
+
     def test_names_databricks_projects(self):
         self.assertIn("Databricks control plane, us-east4", summarize([self.CASES[1][0]]).stdout.decode())
 
@@ -101,12 +107,103 @@ class RenderGcloud(unittest.TestCase):
         self.assertIn("each project once", self.rejected(base + "--compute-project 1 --data-project 1"))
         self.assertIn("where serverless compute connects from", self.rejected(base + "--compute-project 1 --any-serverless-identity"))
 
+    def test_new_perimeter_skips_empty_files(self):
+        args = render_gcloud.parse_args("--region us-central1 --data-project 3 --no-classic --serverless-folder all --any-serverless-identity".split())
+        ingress, egress = render_gcloud.build(args)
+        self.assertEqual(egress, [])
+        text = render_gcloud.commands(args, Path("out"), ingress, egress)
+        self.assertNotIn("--perimeter-egress-policies", text)
+        self.assertIn("--clear-egress-policies", text)
+        self.assertIn("--perimeter-ingress-policies", text)
+
     @unittest.skipUnless(yaml, "PyYAML isn't installed")
     def test_yaml_reads_back_unchanged(self):
         flags = ("--region us-central1 --compute-project 1 --data-project 3 --serverless-folder all --serverless-identity user:a@example.com "
                  "--serverless-psc-endpoint projects/p/global/forwardingRules/r --audit-log-project 3")
         for rules in render_gcloud.build(render_gcloud.parse_args(flags.split())):
             self.assertEqual(yaml.safe_load("\n".join(render_gcloud.to_yaml(rules))), rules)
+
+
+class MergeWithExistingPerimeter(unittest.TestCase):
+    OWNER_RULE = {
+        "title": "security-scanner",
+        "ingressFrom": {"identities": ["serviceAccount:scanner@sec.iam.gserviceaccount.com"], "sources": [{"accessLevel": "*"}]},
+        "ingressTo": {"resources": ["*"], "roles": ["roles/storage.objectViewer"]},
+    }
+    FLAGS = "--region us-east4 --compute-project 1 --data-project 3 --serverless-folder all --serverless-identity serviceAccount:c@uc-useast4.iam.gserviceaccount.com"
+
+    def perimeter(self, explicit=True, services=("storage.googleapis.com",), resources=("projects/1", "projects/3"), extra=()):
+        config = {"resources": list(resources), "restrictedServices": list(services), "ingressPolicies": [self.OWNER_RULE, *extra]}
+        perimeter = {"name": "accessPolicies/42/servicePerimeters/shared", "etag": "abc", "status": {**config, "ingressPolicies": [self.OWNER_RULE]}}
+        if explicit:
+            perimeter.update(useExplicitDryRunSpec=True, spec=config)
+        return perimeter
+
+    def render(self, perimeter, flags=FLAGS):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "perimeter.json").write_text(json.dumps(perimeter), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts" / "render_gcloud.py"), *flags.split(), "--merge-with", f"{folder}/perimeter.json", "--out", folder],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            files = {name: Path(folder, name).read_text(encoding="utf-8") for name in ("ingress.yaml", "egress.yaml", "before-ingress.yaml", "before-egress.yaml")}
+        return result.stdout, files
+
+    def test_keeps_the_owners_rules_first(self):
+        _, files = self.render(self.perimeter())
+        self.assertLess(files["ingress.yaml"].index("security-scanner"), files["ingress.yaml"].index("databricks-control-plane"))
+        self.assertIn("roles/storage.objectViewer", files["ingress.yaml"])
+
+    def test_replaces_a_rule_with_the_same_title(self):
+        stale = {"title": "databricks-serverless-folder", "ingressFrom": {"identityType": "ANY_IDENTITY", "sources": [{"resource": "projects/9"}]},
+                 "ingressTo": {"resources": ["*"], "operations": [{"serviceName": "*"}]}}
+        _, files = self.render(self.perimeter(extra=[stale]))
+        self.assertEqual(files["ingress.yaml"].count('"databricks-serverless-folder"'), 1)
+        self.assertNotIn("projects/9", files["ingress.yaml"])
+
+    def test_only_services_the_perimeter_protects(self):
+        _, files = self.render(self.perimeter())
+        self.assertNotIn("compute.googleapis.com", files["ingress.yaml"])
+        self.assertIn("compute.googleapis.com", self.render(self.perimeter(services=render_gcloud.SERVICES))[1]["ingress.yaml"])
+
+    def test_starts_from_the_enforced_rules_without_a_dry_run(self):
+        perimeter = self.perimeter(explicit=False)
+        perimeter["status"]["ingressPolicies"].append({**self.OWNER_RULE, "title": "only-enforced"})
+        out, files = self.render(perimeter)
+        self.assertIn("only-enforced", files["ingress.yaml"])
+        self.assertIn("no separate dry run yet", out)
+
+    def test_commands_and_warnings(self):
+        out, _ = self.render(self.perimeter(resources=["projects/1"], extra=[{**self.OWNER_RULE, "title": "databricks-old"}]))
+        self.assertIn("perimeters dry-run update shared", out)
+        self.assertIn("--policy=42", out)
+        self.assertIn("--etag=abc", out)
+        self.assertNotIn("dry-run create", out)
+        self.assertIn("Not listed in the perimeter's resources: projects/3", out)
+        self.assertIn("--add-resources=projects/3", out)
+        self.assertIn("Kept rules named databricks-old", out)
+
+    def test_empty_list_is_cleared_not_set(self):
+        # gcloud refuses an empty rule file.
+        out, files = self.render(self.perimeter(), self.FLAGS + " --no-classic")
+        self.assertEqual(files["egress.yaml"].strip(), "[]")
+        self.assertIn("--clear-egress-policies", out)
+        self.assertNotIn("--set-egress-policies=", out)
+
+    def test_undo_restores_the_exported_enforced_rules(self):
+        perimeter = self.perimeter()
+        perimeter["status"]["ingressPolicies"].append({**self.OWNER_RULE, "title": "only-enforced"})
+        out, _ = self.render(perimeter)
+        self.assertIn("perimeters update shared", out)
+        self.assertIn("before-ingress.yaml", out)
+
+    @unittest.skipUnless(yaml, "PyYAML isn't installed")
+    def test_merged_yaml_reads_back_unchanged(self):
+        perimeter = self.perimeter(extra=[{"title": "flags", "ingressFrom": {"identityType": "ANY_IDENTITY", "sources": []}, "ingressTo": {"resources": ["*"], "operations": [{"serviceName": "*"}], "x": {}}}])
+        _, files = self.render(perimeter)
+        rules = yaml.safe_load(files["ingress.yaml"])
+        self.assertEqual(rules[:2], perimeter["spec"]["ingressPolicies"])
 
 
 class RegionData(unittest.TestCase):

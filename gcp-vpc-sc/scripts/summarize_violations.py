@@ -55,8 +55,13 @@ def describe(resource):
 
 
 def caller_kind(principal):
-    if re.match(r"db-uc-", principal):
+    if re.match(r"db-uc-credential-", principal):
         return "storage credential"
+    if re.match(r"db-uc-", principal):
+        # Such as the system tables service account, db-uc-storage-... in most
+        # regions. In me-central2 and southamerica-east1 Databricks publishes it as
+        # db-uc-credential-..., so it's labelled a storage credential there.
+        return "Databricks Unity Catalog service account"
     if re.match(r"db-\d+@prod-gcp-", principal):
         return "workspace service account"
     if principal.startswith("log-delivery@databricks-prod-master"):
@@ -80,7 +85,7 @@ def advice(direction, reason, principal, source, target):
         return "Set audit_log_delivery to the project with the bucket."
     if source_number in KNOWN:
         return "A Databricks project. Check that regions lists this workspace's region, and workspace_creation if you're creating one."
-    if kind in ("storage credential", "workspace service account") and source:
+    if kind in ("storage credential", "workspace service account", "Databricks Unity Catalog service account") and source:
         return "Databricks, but not a control plane project, so probably serverless compute. Check serverless: source and service account."
     if reason == "NO_MATCHING_ACCESS_LEVEL":
         return "The caller's address matches no access level. Check the address, then access_levels and ingress_rules."

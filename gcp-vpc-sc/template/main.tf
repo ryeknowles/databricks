@@ -36,7 +36,7 @@ resource "google_access_context_manager_access_policy" "this" {
   parent = "organizations/${var.organization_id}"
   title  = "Organization policy"
 
-  # Deleting the policy deletes every perimeter in it, not only this one.
+  # The policy can hold other teams' perimeters too, so never delete it here.
   lifecycle {
     prevent_destroy = true
   }

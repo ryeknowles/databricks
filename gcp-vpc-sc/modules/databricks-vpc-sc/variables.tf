@@ -87,7 +87,7 @@ variable "excluded_project_numbers" {
 }
 
 variable "restricted_services" {
-  description = "Google APIs the perimeter protects. The default is the set in Databricks' example rules. Protecting bigquery.googleapis.com also protects the BigQuery Storage, Reservation and Connection APIs."
+  description = "Google APIs the perimeter protects. The default is the APIs that Databricks' example ingress rule allows. Protecting bigquery.googleapis.com also protects the BigQuery Storage, Reservation and Connection APIs."
   type        = list(string)
   default = [
     "bigquery.googleapis.com",
@@ -135,7 +135,7 @@ variable "serverless" {
     Rules for serverless compute, which runs in Databricks' projects, outside your perimeter. Null means no serverless access.
 
     Where it comes from, at least one of:
-      folder_scope   "all" (recommended by Databricks) or "regional". Admits the Databricks serverless folder, which is shared by all customers.
+      folder_scope   "all" (recommended by Databricks) or "regional" (not tested in a live perimeter). Admits the Databricks serverless folder, which holds projects shared across Databricks customers.
       psc_endpoints  URIs of your dedicated endpoints to Google APIs, from your network connectivity configurations.
 
     Who it runs as, at least one, or allow_any_identity:
@@ -172,7 +172,7 @@ variable "serverless" {
     condition = var.serverless == null ? true : var.serverless.allow_any_identity != (length(concat(
       var.serverless.storage_credential_service_accounts, var.serverless.workspace_service_accounts, var.serverless.other_identities,
     )) > 0)
-    error_message = "serverless needs identities, or allow_any_identity = true, but not both. The serverless folder is shared by all Databricks customers, so list your service accounts unless you use only psc_endpoints."
+    error_message = "serverless needs identities, or allow_any_identity = true, but not both. The serverless folder holds projects shared across Databricks customers, so list your service accounts. With only psc_endpoints, allow_any_identity = true is an option."
   }
 
   validation {
@@ -230,9 +230,9 @@ variable "access_levels" {
 
   validation {
     condition = alltrue(flatten([for a in values(var.access_levels) : [
-      for c in a.ip_subnetworks : !can(regex("^(10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.)", c))
+      for c in a.ip_subnetworks : !can(regex("^(10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.|[fF][cCdD][0-9a-fA-F]{2}:)", c))
     ]]))
-    error_message = "These access levels match public addresses. For callers on private addresses in a VPC, name the VPC's project in source_projects instead."
+    error_message = "ip_subnetworks here match public addresses only. Private IPv4 ranges need the VPC network named too, which this module doesn't build. For callers on private addresses in a VPC, name the VPC's project in source_projects instead."
   }
 }
 

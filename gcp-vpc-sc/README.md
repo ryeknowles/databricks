@@ -2,7 +2,7 @@
 
 A Terraform template and guide for putting Databricks and its data behind a [VPC Service Controls](https://cloud.google.com/vpc-service-controls/docs/overview) perimeter, for classic and serverless compute.
 
-With a perimeter in place, a stolen key or an over-broad IAM grant isn't enough to read your buckets. The request must also come from somewhere you allow. Databricks runs partly outside your projects, so the perimeter needs rules for it. This repository builds those rules, tests them without blocking anything, and then enforces them.
+With a perimeter in place, a stolen key or an over-broad IAM grant isn't enough to read your buckets from a network you haven't allowed. The request must also come from somewhere you allow. Databricks runs partly outside your projects, so the perimeter needs rules for it. This repository builds those rules, tests them without blocking anything, and then enforces them.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.svg">
@@ -16,6 +16,7 @@ With a perimeter in place, a stolen key or an over-broad IAM grant isn't enough 
 | Understand what a perimeter does, and what it doesn't | [Concepts](docs/concepts.md) |
 | Gather what you need and make three decisions | [Plan](docs/plan.md) |
 | Deploy it: dry run, test, enforce, roll back | [Deploy](docs/deploy.md) |
+| Add the rules to a perimeter you already have | [Existing perimeter](docs/deploy.md#add-the-rules-to-a-perimeter-you-already-have) |
 | See the rules for clusters in your VPC | [Classic compute](docs/classic.md) |
 | See the rules for serverless, and choose between its two options | [Serverless compute](docs/serverless.md) |
 | Copy the configuration for a specific case | [Use cases](docs/use-cases.md) |
@@ -27,7 +28,7 @@ With a perimeter in place, a stolen key or an over-broad IAM grant isn't enough 
 
 This creates a perimeter in **dry run**. It logs what would be blocked, and blocks nothing.
 
-You need Terraform 1.9 or later, the Access Context Manager Admin role on your Google Cloud organization, and the [project numbers](docs/plan.md#2-fill-in-the-worksheet) of your Databricks projects. The email alert also needs [logging roles](docs/plan.md#3-get-access); set `alert_emails = null` to skip it.
+You need Terraform 1.9 or later, the Access Context Manager Admin role on your Google Cloud organization, Service Usage Consumer (or another role with `serviceusage.services.use`) on the admin project, and the [project numbers](docs/plan.md#2-fill-in-the-worksheet) of your Databricks projects. The email alert also needs [logging roles](docs/plan.md#3-get-access); set `alert_emails = null` to skip it.
 
 ```bash
 git clone https://github.com/ryeknowles/databricks-gcp-vpc-sc.git
@@ -73,7 +74,7 @@ Each has a ready-made block for `terraform.tfvars`.
 | [`modules/serverless-psc-endpoint/`](modules/serverless-psc-endpoint) | A private endpoint from serverless compute to Google APIs |
 | [`examples/`](examples) | Two perimeters, and the serverless endpoint |
 | [`scripts/summarize_violations.py`](scripts/summarize_violations.py) | Groups the denial log and says what each group probably is |
-| [`scripts/render_gcloud.py`](scripts/render_gcloud.py) | The same rules as YAML, for `gcloud` |
+| [`scripts/render_gcloud.py`](scripts/render_gcloud.py) | The same rules as YAML, for `gcloud`, for a new perimeter or merged into one you have |
 | [`scripts/update_regions.py`](scripts/update_regions.py) | Rereads Databricks' page of project numbers. A weekly workflow runs it and fails if they changed |
 | [`scripts/check.sh`](scripts/check.sh) | Runs every test, without credentials |
 
@@ -85,6 +86,8 @@ Each has a ready-made block for `terraform.tfvars`.
 
 ## Sources and credit
 
-The rules follow Databricks' documentation for [classic compute](https://docs.databricks.com/gcp/en/security/network/classic/private-service-connect), [serverless folder IDs](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/serverless-firewall-config) and [private connectivity to Google APIs](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/pl-google-apis), and Google's [ingress and egress rule reference](https://cloud.google.com/vpc-service-controls/docs/ingress-egress-rules). The project was prompted by [Bhavin Kukadia's VPC-SC guide](https://github.com/bhavink/databricks/blob/master/gcpdb4u/security/Configure-VPC-SC.md).
+The rules follow Databricks' documentation for [classic compute](https://docs.databricks.com/gcp/en/security/network/classic/private-service-connect), [serverless folder IDs](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/serverless-firewall-config) and [private connectivity to Google APIs](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/pl-google-apis), and Google's [ingress and egress rule reference](https://cloud.google.com/vpc-service-controls/docs/ingress-egress-rules).
+
+Thanks to Bhavin Kukadia, whose [guide to configuring VPC Service Controls for Databricks on Google Cloud](https://github.com/bhavink/databricks/blob/master/gcpdb4u/security/Configure-VPC-SC.md) prompted this project.
 
 [MIT license](LICENSE)

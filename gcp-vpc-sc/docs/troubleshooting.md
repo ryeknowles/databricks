@@ -36,7 +36,7 @@ These are the [reasons Google logs](https://cloud.google.com/vpc-service-control
 | `RESOURCES_NOT_IN_SAME_SERVICE_PERIMETER` | One request names projects on both sides, wherever the caller is | An **egress** rule. An ingress rule doesn't help |
 | `SERVICE_NOT_ALLOWED_FROM_VPC` | `vpc_accessible_services` doesn't list the API | Add the API there |
 
-In each violation, `source` is the caller's project and `targetResource` is what it tried to reach. Compare the source with the [regions table](regions.md): if it's a Databricks control plane project, a region is missing from `regions`. If the caller is a Databricks service account and the project isn't on the list, it's probably serverless compute.
+In each violation, `source` is usually the caller's project or network, and `targetResource` is what it tried to reach. For `RESOURCES_NOT_IN_SAME_SERVICE_PERIMETER`, `source` is the resource inside the perimeter. Compare the source with the [regions table](regions.md): if it's a Databricks control plane project, a region is missing from `regions`. If the caller is a Databricks service account and the project isn't on the list, it's probably serverless compute.
 
 ## Symptoms
 

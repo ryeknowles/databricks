@@ -134,12 +134,26 @@ terraform apply plan
 enforce = false
 ```
 
-Plan and apply again. The perimeter goes back to dry run with all its rules. Access Context Manager itself isn't a protected service, so you can do this from anywhere you can sign in, even when you're locked out of the projects.
+Plan and apply again. The perimeter goes back to dry run with all its rules. Access Context Manager isn't in Google's [list of services a perimeter can protect](https://cloud.google.com/vpc-service-controls/docs/supported-products), so you can do this from anywhere you can sign in, even when you're locked out of the projects.
+
+This rollback hasn't been run against a real organization yet ([TESTING.md](../TESTING.md)). Check the result, and practice it in dev first: the enforced configuration should hold no projects.
+
+```bash
+gcloud access-context-manager perimeters describe databricks --policy=POLICY_NUMBER \
+  --format='value(status.resources)'   # empty after a rollback
+```
 
 If Terraform isn't available, take the projects out of the enforced configuration directly, then bring Terraform back in line later:
 
 ```bash
 gcloud access-context-manager perimeters update databricks --policy=POLICY_NUMBER --clear-resources
+```
+
+This empties only the enforced configuration, and takes every project out of it, so don't use it on a perimeter you share with another team ([undo there instead](#add-the-rules-to-a-perimeter-you-already-have)). A perimeter that Terraform manages keeps its dry run. One that you enforced with `gcloud ... dry-run enforce` has no separate dry run any more, so after this command nothing is logged either. Put the projects back into its dry run:
+
+```bash
+gcloud access-context-manager perimeters dry-run update databricks --policy=POLICY_NUMBER \
+  --add-resources=projects/111111111111,projects/222222222222
 ```
 
 Either way, allow up to 30 minutes for it to apply.
@@ -194,7 +208,42 @@ The script covers Databricks' crossings. Add your own people, pipelines and egre
     - serviceName: "*"
 ```
 
-`dry-run enforce` replaces the enforced configuration with the dry-run one. To roll back, use the `--clear-resources` command above.
+`dry-run enforce` replaces the enforced configuration with the dry-run one, and leaves the perimeter without a separate dry run. To roll back, use the `--clear-resources` command above, then the `dry-run update` that follows it.
+
+## Add the rules to a perimeter you already have
+
+A project can be in only one regular perimeter. If yours are already in one, for example one your security team or a partner built, add Databricks' rules to that perimeter with its owner instead of creating a second one.
+
+**If the owner manages it with Terraform**, don't change it with `gcloud`: their next apply would undo it. Give them the rules to add to their own configuration instead, either the YAML files below or the module's `ingress_policies` and `egress_policies` outputs. The module in this repository always creates its own perimeter, and its outputs only include services in its own `restricted_services`.
+
+**Otherwise**, export the perimeter and keep the file. Then give it to the renderer:
+
+```bash
+gcloud access-context-manager perimeters describe PERIMETER_NAME \
+  --policy=POLICY_NUMBER --format=json > perimeter.json
+
+python scripts/render_gcloud.py \
+  --region us-central1 \
+  --compute-project 111111111111 --data-project 333333333333 \
+  --serverless-folder all \
+  --serverless-identity serviceAccount:CREDENTIAL@uc-uscentral1.iam.gserviceaccount.com \
+  --merge-with perimeter.json
+```
+
+The files then hold the perimeter's own rules, in their order, followed by Databricks' rules. They must: `--set-ingress-policies` and `--set-egress-policies` replace the whole list, so a file with only Databricks' rules would delete the owner's. The renderer also:
+
+- starts from the perimeter's dry-run configuration if it has one, and from its enforced configuration if not,
+- replaces a rule with the same title as one of Databricks', so a second run updates its rules, and warns about older `databricks-` rules it didn't replace,
+- leaves out operations on APIs the perimeter doesn't protect, as the module does,
+- warns about projects the rules name that aren't listed in the perimeter's resources,
+- prints a `dry-run update` with the perimeter's etag, so that the update fails if someone changed the perimeter after your export,
+- writes `before-ingress.yaml` and `before-egress.yaml`, the enforced rules from your export, and prints the command that puts them back.
+
+**Replacing older rules.** Look for rules that already admit Databricks another way, such as a regional serverless project number from an older guide. While they're in the dry run, they hide whether the new rules work on their own. To test that, remove them from the files and update the dry run, while the enforced configuration keeps them: anything that still depends on them shows up in the dry-run log. A dry run can't show that a new rule lets in something the enforced configuration [refuses today](concepts.md#dry-run-and-enforced). Test that in a dev perimeter, or after you enforce.
+
+**Enforcing.** `dry-run enforce` copies the whole dry-run configuration, including anything else that's staged there. Once a separate dry run exists, the owner's later changes to the enforced configuration don't reach it, and enforcing would undo them: `gcloud access-context-manager perimeters dry-run describe` shows them as removals. Agree the timing with the owner, and read that output first.
+
+**Undoing.** Don't use the `--clear-resources` [rollback](#roll-back) on a shared perimeter: it takes the owner's projects out too. Put back the enforced rules from your export with the `perimeters update` command the renderer prints. It also undoes anything changed in the rules after the export.
 
 ## Remove it
 
@@ -204,4 +253,4 @@ Set `enforce = false` and apply first, so that a mistake in the next step doesn'
 terraform destroy -target=module.perimeter -target=module.alerts
 ```
 
-The targets matter if the template created your access policy. Deleting the policy deletes every perimeter in it, so the template refuses to.
+The targets matter if the template created your access policy. The policy can hold other teams' perimeters too, so the template refuses to delete it.

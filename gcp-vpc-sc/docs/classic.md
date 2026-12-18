@@ -45,7 +45,7 @@ Databricks' example gives the control plane every API in the list for data proje
 
 Clusters can't start without it.
 
-This is also the one place where data could leave through a Databricks rule: code on a cluster could write to a bucket in those Databricks-owned projects if it had IAM access to one. They're Databricks' projects, so your users shouldn't. It's still the reason to restrict the rule to these projects and never to `*`.
+This rule, and `databricks-system-tables` if you turn it on, are where data could leave through a Databricks rule: code on a cluster could write to a bucket in those Databricks-owned projects if it had IAM access to one. They're Databricks' projects, so your users shouldn't. It's still the reason to restrict the rule to these projects and never to `*`.
 
 ### Reading your data
 
@@ -60,7 +60,7 @@ You need all of these in the VPC:
 1. Private Google Access on the subnet.
 2. A private DNS zone for `googleapis.com`, with `*.googleapis.com` pointing to `restricted.googleapis.com` (`199.36.153.4/30`).
 3. Firewall rules that allow egress to `199.36.153.4/30`, and on TCP 443 to `34.126.0.0/18`.
-4. A route to that range.
+4. Routes to both ranges.
 
 Databricks' [firewall guide](https://docs.databricks.com/gcp/en/security/network/classic/firewall) has the commands. A [Private Service Connect endpoint with the `vpc-sc` bundle](https://cloud.google.com/vpc/docs/configure-private-service-connect-apis) does the same job with an address of your own.
 

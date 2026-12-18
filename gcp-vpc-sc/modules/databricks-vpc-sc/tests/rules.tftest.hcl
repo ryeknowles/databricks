@@ -304,6 +304,29 @@ run "rejects_private_address_in_access_level" {
   }
 }
 
+run "rejects_shared_address_space_in_access_level" {
+  command         = plan
+  expect_failures = [var.access_levels]
+  variables {
+    access_levels = { vpn = { ip_subnetworks = ["100.64.0.0/10"] } }
+  }
+}
+
+run "rejects_ipv6_unique_local_in_access_level" {
+  command         = plan
+  expect_failures = [var.access_levels]
+  variables {
+    access_levels = { vpn = { ip_subnetworks = ["fd00:1234::/48"] } }
+  }
+}
+
+run "accepts_public_address_near_shared_space" {
+  command = plan
+  variables {
+    access_levels = { office = { ip_subnetworks = ["100.128.0.1/32", "2001:db8::/32"] } }
+  }
+}
+
 run "rejects_rule_for_unprotected_service" {
   command         = plan
   expect_failures = [var.egress_rules]

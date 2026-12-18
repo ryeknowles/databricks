@@ -119,7 +119,7 @@ If the key project can be inside the perimeter, you don't need the rule.
 
 The rule admits one identity, `log-delivery@databricks-prod-master.iam.gserviceaccount.com`, from the delivery projects of your regions, to Cloud Storage only. You still need to grant that service account access to the bucket.
 
-**Check:** new files arrive in the bucket. Delivery isn't immediate, so look again the next day.
+**Check:** new files arrive in the bucket. Delivery [begins up to an hour](https://docs.databricks.com/gcp/en/admin/account-settings/audit-log-delivery) after you set it up, and events typically arrive within an hour after that.
 
 ## People and pipelines
 
@@ -130,7 +130,7 @@ The rule admits one identity, `log-delivery@databricks-prod-master.iam.gservicea
 | Caller | Rule on | Why |
 |---|---|---|
 | Administrators on the office network or VPN | Access level with the public egress addresses, plus a group | Both who and where are checked |
-| People or tools in another VPC, or on-premises through Interconnect or VPN into one | `source_projects` with that VPC's project | Google sees the VPC, not a public address. An access level for `10.0.0.0/8` doesn't match, and the module rejects it |
+| People or tools in another VPC, or on-premises through Interconnect or VPN into one | `source_projects` with that VPC's project | Google sees the VPC, not a public address. A plain range such as `10.0.0.0/8` in an access level doesn't match: private IPv4 ranges [need the VPC network named too](https://cloud.google.com/access-context-manager/docs/create-basic-access-level), which this module doesn't build, so it rejects them |
 | CI/CD on hosted runners | The pipeline's service account, `from_anywhere = true` | The addresses change. This relies on the identity alone, so use keyless sign-in, and limit the services if you can |
 | CI/CD on your own runners | Access level or `source_projects` | Tighter than the row above |
 
@@ -139,14 +139,14 @@ The rule admits one identity, `log-delivery@databricks-prod-master.iam.gservicea
 **Watch for:**
 
 - If the office's public address changes, every administrator loses access at once. Fix the access level; that's possible from anywhere.
-- Roles such as Organization Owner don't bypass a perimeter.
+- Roles such as Organization Administrator, or Owner on the organization, don't bypass a perimeter.
 - Google redacts some callers in denial logs, so a `NO_MATCHING_ACCESS_LEVEL` entry may not name the person.
 
 ## BI tools and Cloud Fetch
 
 **When:** Power BI, Tableau or another JDBC or ODBC client returns small results but fails or hangs on large ones.
 
-For results over 1 MB, [the driver downloads files straight from the workspace bucket](https://docs.databricks.com/gcp/en/integrations/jdbc/capability) with signed URLs. This is Cloud Fetch. The download comes from the client's network, not from Databricks, so the perimeter must admit that network.
+For results over 1 MB, [the ODBC and JDBC drivers download files straight from the workspace bucket](https://docs.databricks.com/gcp/en/integrations/odbc/capability) with signed URLs. This is Cloud Fetch. The download comes from the client's network, not from Databricks, so the perimeter must admit that network.
 
 **Add:** [`use-cases/bi-tools-cloud-fetch.tfvars`](../template/use-cases/bi-tools-cloud-fetch.tfvars)
 

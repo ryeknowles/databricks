@@ -89,7 +89,7 @@ An update can add a source to your ingress rules. Read the diff, as you would fo
 
 ## Limits
 
-You're unlikely to reach these with one Databricks perimeter, but the dry run counts too. From [Google's quotas](https://docs.cloud.google.com/vpc-service-controls/quotas):
+You're unlikely to reach these with one Databricks perimeter. The attribute limit applies to the dry run and the enforced configuration separately; the access policy limits count both. From [Google's quotas](https://docs.cloud.google.com/vpc-service-controls/quotas):
 
 | Limit | Value |
 |---|---|
