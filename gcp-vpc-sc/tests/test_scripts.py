@@ -84,7 +84,7 @@ class SummarizeViolations(unittest.TestCase):
     def test_files_saved_by_powershell(self):
         for encoding in ("utf-16", "utf-8-sig"):
             with self.subTest(encoding):
-                self.assertIn("1 groups", summarize([self.CASES[0][0]], encoding=encoding).stdout.decode())
+                self.assertIn("1 group of denials in 1 log entry", summarize([self.CASES[0][0]], encoding=encoding).stdout.decode())
 
 
 class RenderGcloud(unittest.TestCase):

@@ -104,6 +104,7 @@ The dry run finds the rest.
 | Task | Role | On |
 |---|---|---|
 | Create perimeters and access levels | Access Context Manager Admin (`roles/accesscontextmanager.policyAdmin`) | The organization. Organization Owner doesn't include it |
+| Use the admin project for API quota | Service Usage Consumer (`roles/serviceusage.serviceUsageConsumer`) | The admin project |
 | Collect denials (optional) | Logs Configuration Writer (`roles/logging.configWriter`) | The organization |
 | Create the log bucket and alert (optional) | Logs Configuration Writer, Monitoring Editor, Project IAM Admin | The admin project |
 | Create a serverless endpoint (option B) | Databricks account admin | The Databricks account |

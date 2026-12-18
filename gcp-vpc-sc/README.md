@@ -4,30 +4,10 @@ A Terraform template and guide for putting Databricks and its data behind a [VPC
 
 With a perimeter in place, a stolen key or an over-broad IAM grant isn't enough to read your buckets. The request must also come from somewhere you allow. Databricks runs partly outside your projects, so the perimeter needs rules for it. This repository builds those rules, tests them without blocking anything, and then enforces them.
 
-```mermaid
-flowchart LR
-  subgraph dbx["Databricks' Google Cloud projects"]
-    cp["Control plane and<br/>Unity Catalog"]
-    sl["Serverless compute"]
-    assets["Runtime images and<br/>managed files"]
-  end
-  subgraph perimeter["Your perimeter"]
-    direction TB
-    vpc["Your VPC<br/>classic clusters"]
-    ws[("Workspace bucket")]
-    data[("Data lake<br/>buckets, BigQuery")]
-  end
-  people["Admins and CI/CD"]
-  thief["Stolen credential,<br/>any other network"]
-
-  cp -- "ingress rule" --> ws
-  cp -- "ingress rule" --> data
-  sl -- "ingress rule" --> data
-  people -- "ingress rule" --> data
-  vpc -- "egress rule" --> assets
-  vpc -- "no rule needed" --> data
-  thief -. "refused" .-> data
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.svg">
+  <img src="docs/overview.svg" width="960" alt="A perimeter around your classic clusters, data lake and workspace bucket. Clusters read the data lake with no rule. Serverless compute, the Databricks control plane, and your admins and pipelines come in through ingress rules. Clusters reach Databricks' managed files through an egress rule. A stolen credential used from any other network is refused at the perimeter.">
+</picture>
 
 ## Start here
 
@@ -47,7 +27,7 @@ flowchart LR
 
 This creates a perimeter in **dry run**. It logs what would be blocked, and blocks nothing.
 
-You need Terraform 1.9 or later, the Access Context Manager Admin role on your Google Cloud organization, and the [project numbers](docs/plan.md#2-fill-in-the-worksheet) of your Databricks projects.
+You need Terraform 1.9 or later, the Access Context Manager Admin role on your Google Cloud organization, and the [project numbers](docs/plan.md#2-fill-in-the-worksheet) of your Databricks projects. The email alert also needs [logging roles](docs/plan.md#3-get-access); set `alert_emails = null` to skip it.
 
 ```bash
 git clone https://github.com/ryeknowles/databricks-gcp-vpc-sc.git

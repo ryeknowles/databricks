@@ -82,7 +82,7 @@ Without `--freshness`, the command covers only the last day.
 The script groups the entries and says what each is likely to be:
 
 ```text
-1 groups of denials in 1 log entries, largest first.
+1 group of denials in 1 log entry, largest first.
 
 1x  dry run  ingress  storage.googleapis.com  NETWORK_NOT_IN_SAME_SERVICE_PERIMETER
   caller:  db-uc-credential-x@uc-uscentral1.iam.gserviceaccount.com (storage credential)

@@ -107,6 +107,10 @@ def flatten(entries):
             yield {**common, "direction": direction, "source": violation.get("source", ""), "target": violation.get("targetResource", "")}
 
 
+def count(number, one, many):
+    return f"{number} {one if number == 1 else many}"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("file", nargs="?", help="JSON from gcloud logging read --format=json; standard input if omitted")
@@ -125,7 +129,7 @@ def main():
         print(f"No VPC Service Controls denials in {len(entries)} log entries.")
         return 0
 
-    print(f"{len(groups)} groups of denials in {len(entries)} log entries, largest first.")
+    print(f"{count(len(groups), 'group', 'groups')} of denials in {count(len(entries), 'log entry', 'log entries')}, largest first.")
     for (mode, direction, principal, service, reason, source, target), items in sorted(groups.items(), key=lambda g: -len(g[1])):
         times = sorted(i["time"] for i in items)
         methods = collections.Counter(i["method"] for i in items).most_common(3)

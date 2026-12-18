@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 440" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="14">
+<defs>
+<marker id="allow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#1a7f37"/></marker>
+<marker id="line" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10z" fill="#59636e"/></marker>
+</defs>
+<rect width="960" height="440" rx="8" fill="#ffffff"/>
+<rect x="300" y="56" width="280" height="360" rx="10" fill="#eef6ff" stroke="#0969da" stroke-width="2.5" stroke-dasharray="9 5"/>
+<text x="440" y="38" fill="#0969da" font-size="15" font-weight="700" text-anchor="middle">Your perimeter</text>
+<rect x="716" y="56" width="228" height="360" rx="10" fill="#f6f8fa" stroke="#afb8c1" stroke-width="1.5"/>
+<text x="830" y="38" fill="#59636e" font-size="14" font-weight="600" text-anchor="middle">Databricks' Google Cloud projects</text>
+<rect x="340" y="84" width="200" height="64" rx="6" fill="#ffffff" stroke="#afb8c1" stroke-width="1.5"/>
+<text x="440.0" y="112" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Classic clusters</text>
+<text x="440.0" y="132" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">in your VPC</text>
+<rect x="340" y="204" width="200" height="64" rx="6" fill="#ffffff" stroke="#afb8c1" stroke-width="1.5"/>
+<text x="440.0" y="232" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Data lake</text>
+<text x="440.0" y="252" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">Cloud Storage, BigQuery</text>
+<rect x="340" y="324" width="200" height="64" rx="6" fill="#ffffff" stroke="#afb8c1" stroke-width="1.5"/>
+<text x="440.0" y="352" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Workspace bucket</text>
+<text x="440.0" y="372" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">in your project</text>
+<rect x="732" y="84" width="196" height="64" rx="6" fill="#ffffff" stroke="#afb8c1" stroke-width="1.5"/>
+<text x="830.0" y="112" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Managed files</text>
+<text x="830.0" y="132" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">runtime images</text>
+<rect x="732" y="204" width="196" height="64" rx="6" fill="#ffffff" stroke="#afb8c1" stroke-width="1.5"/>
+<text x="830.0" y="232" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Serverless compute</text>
+<text x="830.0" y="252" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">warehouses, notebooks, jobs</text>
+<rect x="732" y="324" width="196" height="64" rx="6" fill="#ffffff" stroke="#afb8c1" stroke-width="1.5"/>
+<text x="830.0" y="352" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Control plane</text>
+<text x="830.0" y="372" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">and Unity Catalog</text>
+<rect x="16" y="204" width="190" height="64" rx="6" fill="#ffffff" stroke="#afb8c1" stroke-width="1.5"/>
+<text x="111.0" y="232" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Admins and CI/CD</text>
+<text x="111.0" y="252" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">your people and pipelines</text>
+<rect x="16" y="324" width="190" height="64" rx="6" fill="#ffffff" stroke="#cf222e" stroke-width="1.5"/>
+<text x="111.0" y="352" fill="#1f2328" font-size="14" font-weight="600" text-anchor="middle">Stolen credential</text>
+<text x="111.0" y="372" fill="#59636e" font-size="12" font-weight="400" text-anchor="middle">from any other network</text>
+<path d="M540 116 L730 116" fill="none" stroke="#1a7f37" stroke-width="2" marker-end="url(#allow)"/>
+<text x="648" y="106" fill="#1a7f37" font-size="12" font-weight="600" text-anchor="middle">egress rule</text>
+<path d="M440 148 L440 202" fill="none" stroke="#59636e" stroke-width="2" marker-end="url(#line)"/>
+<text x="450" y="180" fill="#59636e" font-size="12" font-weight="400" text-anchor="start">no rule needed</text>
+<path d="M732 236 L542 236" fill="none" stroke="#1a7f37" stroke-width="2" marker-end="url(#allow)"/>
+<text x="648" y="226" fill="#1a7f37" font-size="12" font-weight="600" text-anchor="middle">ingress rule</text>
+<path d="M732 366 L542 366" fill="none" stroke="#1a7f37" stroke-width="2" marker-end="url(#allow)"/>
+<text x="648" y="384" fill="#1a7f37" font-size="12" font-weight="600" text-anchor="middle">ingress rules</text>
+<path d="M732 344 L624 344 L624 256 L542 256" fill="none" stroke="#1a7f37" stroke-width="2" marker-end="url(#allow)"/>
+<path d="M206 236 L338 236" fill="none" stroke="#1a7f37" stroke-width="2" marker-end="url(#allow)"/>
+<text x="253" y="226" fill="#1a7f37" font-size="12" font-weight="600" text-anchor="middle">ingress rule</text>
+<path d="M206 356 H290" fill="none" stroke="#cf222e" stroke-width="2" stroke-dasharray="5 4"/>
+<circle cx="300" cy="356" r="11" fill="#ffffff" stroke="#cf222e" stroke-width="2"/>
+<path d="M295.500 351.500 l9 9 m0 -9 l-9 9" stroke="#cf222e" stroke-width="2"/>
+<text x="246" y="346" fill="#cf222e" font-size="12" font-weight="600" text-anchor="middle">refused</text>
+</svg>
