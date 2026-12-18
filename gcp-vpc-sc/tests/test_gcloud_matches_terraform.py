@@ -81,6 +81,12 @@ class GcloudMatchesTerraform(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, "main.tf.json").write_text(json.dumps({"module": modules, "output": outputs}), encoding="utf-8")
 
+            # Without a lock file, init reinstalls the provider into the shared
+            # cache while check.sh's other tests are running it.
+            lock = ROOT / "modules" / "databricks-vpc-sc" / ".terraform.lock.hcl"
+            if lock.exists():
+                shutil.copy(lock, folder)
+
             def terraform(*arguments):
                 result = subprocess.run(["terraform", *arguments], cwd=folder, env=env, capture_output=True, text=True, encoding="utf-8")
                 if result.returncode:

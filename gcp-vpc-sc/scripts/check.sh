@@ -22,7 +22,12 @@ done
 
 run() { # name, command...
   local name="$1"; shift
-  if "$@" >"$logs/$name" 2>&1; then echo "  ok    $name"; else echo "  FAIL  $name"; cat "$logs/$name"; return 1; fi
+  if "$@" >"$logs/$name" 2>&1; then echo "  ok    $name"; return; fi
+  echo "  FAIL  $name"
+  cat "$logs/$name"
+  # Shows the failure on the commit, where no sign-in is needed to read it.
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then echo "::error title=$name::$(tail -n 20 "$logs/$name" | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"; fi
+  return 1
 }
 export -f run
 export logs PYTHON
