@@ -17,6 +17,17 @@ variable "access_policy_id" {
   default     = null
 }
 
+variable "existing_perimeter" {
+  description = "Short name of a perimeter someone else manages. The rules are added to it and no perimeter is created. Needs access_policy_id."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.existing_perimeter == null || var.access_policy_id != null
+    error_message = "existing_perimeter needs access_policy_id, the policy that holds that perimeter."
+  }
+}
+
 variable "perimeter_name" {
   description = "Short name of the perimeter: letters, digits and underscores."
   type        = string

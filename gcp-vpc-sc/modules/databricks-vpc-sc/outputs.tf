@@ -1,6 +1,6 @@
 output "perimeter_name" {
   description = "Full resource name of the perimeter."
-  value       = google_access_context_manager_service_perimeter.this.name
+  value       = coalesce(local.existing_perimeter_name, one(google_access_context_manager_service_perimeter.this[*].name))
 }
 
 output "enforced" {

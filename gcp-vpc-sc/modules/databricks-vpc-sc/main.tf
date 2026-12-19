@@ -18,6 +18,9 @@ resource "google_access_context_manager_access_level" "this" {
 }
 
 resource "google_access_context_manager_service_perimeter" "this" {
+  # None when the rules go into someone else's perimeter (existing.tf).
+  count = var.existing_perimeter == null ? 1 : 0
+
   parent         = "accessPolicies/${var.access_policy_id}"
   name           = "accessPolicies/${var.access_policy_id}/servicePerimeters/${var.name}"
   title          = coalesce(var.title, var.name)
@@ -189,12 +192,11 @@ resource "google_access_context_manager_service_perimeter" "this" {
     }
   }
 
-  lifecycle {
-    precondition {
-      condition     = length(local.unknown_staged_rules) == 0
-      error_message = "staged.remove_rules names rules that don't exist: ${join(", ", local.unknown_staged_rules)}. The perimeter has: ${join(", ", concat(keys(local.ingress.enforced), keys(local.egress.enforced)))}."
-    }
-  }
+  depends_on = [google_access_context_manager_access_level.this, terraform_data.checks]
+}
 
-  depends_on = [google_access_context_manager_access_level.this]
+# Earlier versions had no count. This keeps their state.
+moved {
+  from = google_access_context_manager_service_perimeter.this
+  to   = google_access_context_manager_service_perimeter.this[0]
 }

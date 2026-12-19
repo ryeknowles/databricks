@@ -14,15 +14,15 @@ run "dry_run_is_the_default" {
   command = plan
 
   assert {
-    condition     = length(google_access_context_manager_service_perimeter.this.status) == 0
+    condition     = length(google_access_context_manager_service_perimeter.this[0].status) == 0
     error_message = "Nothing should be enforced by default."
   }
   assert {
-    condition     = google_access_context_manager_service_perimeter.this.use_explicit_dry_run_spec
+    condition     = google_access_context_manager_service_perimeter.this[0].use_explicit_dry_run_spec
     error_message = "The dry run must be separate from the enforced configuration."
   }
   assert {
-    condition     = google_access_context_manager_service_perimeter.this.spec[0].resources == toset(["projects/111111111111", "projects/222222222222", "projects/333333333333"])
+    condition     = google_access_context_manager_service_perimeter.this[0].spec[0].resources == toset(["projects/111111111111", "projects/222222222222", "projects/333333333333"])
     error_message = "The perimeter should contain the compute and data projects."
   }
 }
@@ -65,7 +65,7 @@ run "enforced_matches_the_dry_run" {
   }
 
   assert {
-    condition     = jsonencode(google_access_context_manager_service_perimeter.this.status[0]) == jsonencode(google_access_context_manager_service_perimeter.this.spec[0])
+    condition     = jsonencode(google_access_context_manager_service_perimeter.this[0].status[0]) == jsonencode(google_access_context_manager_service_perimeter.this[0].spec[0])
     error_message = "With nothing staged, what's enforced must be exactly what was dry run."
   }
 }
@@ -211,7 +211,7 @@ run "audit_logs_people_and_pipelines" {
     error_message = "from_anywhere should become the any-network access level."
   }
   assert {
-    condition = alltrue([for p in google_access_context_manager_service_perimeter.this.spec[0].ingress_policies :
+    condition = alltrue([for p in google_access_context_manager_service_perimeter.this[0].spec[0].ingress_policies :
       length(p.ingress_to[0].operations[0].method_selectors) == 0 if p.title == "admins"
     ])
     error_message = "The all-services rule can't have method selectors; the API rejects it."
@@ -231,15 +231,15 @@ run "staged_changes_reach_only_the_dry_run" {
 
   assert {
     condition = (
-      contains(google_access_context_manager_service_perimeter.this.spec[0].resources, "projects/444444444444") &&
-      !contains(google_access_context_manager_service_perimeter.this.status[0].resources, "projects/444444444444")
+      contains(google_access_context_manager_service_perimeter.this[0].spec[0].resources, "projects/444444444444") &&
+      !contains(google_access_context_manager_service_perimeter.this[0].status[0].resources, "projects/444444444444")
     )
     error_message = "A staged project belongs in the dry run only."
   }
   assert {
     condition = (
-      contains(google_access_context_manager_service_perimeter.this.spec[0].restricted_services, "pubsub.googleapis.com") &&
-      !contains(google_access_context_manager_service_perimeter.this.status[0].restricted_services, "pubsub.googleapis.com")
+      contains(google_access_context_manager_service_perimeter.this[0].spec[0].restricted_services, "pubsub.googleapis.com") &&
+      !contains(google_access_context_manager_service_perimeter.this[0].status[0].restricted_services, "pubsub.googleapis.com")
     )
     error_message = "A staged service belongs in the dry run only."
   }
@@ -357,7 +357,7 @@ run "rejects_open_door" {
 
 run "rejects_unknown_staged_rule" {
   command         = plan
-  expect_failures = [google_access_context_manager_service_perimeter.this]
+  expect_failures = [terraform_data.checks]
   variables {
     staged = { remove_rules = ["databricks-control-plain"] }
   }

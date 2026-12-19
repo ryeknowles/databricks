@@ -45,9 +45,10 @@ resource "google_access_context_manager_access_policy" "this" {
 module "perimeter" {
   source = "../modules/databricks-vpc-sc"
 
-  access_policy_id = var.access_policy_id != null ? var.access_policy_id : google_access_context_manager_access_policy.this[0].name
-  name             = var.perimeter_name
-  enforce          = var.enforce
+  access_policy_id   = var.access_policy_id != null ? var.access_policy_id : google_access_context_manager_access_policy.this[0].name
+  name               = var.perimeter_name
+  existing_perimeter = var.existing_perimeter
+  enforce            = var.enforce
 
   regions                  = var.regions
   compute_project_numbers  = var.compute_project_numbers

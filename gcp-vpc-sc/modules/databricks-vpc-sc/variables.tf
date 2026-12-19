@@ -23,6 +23,25 @@ variable "name" {
   }
 }
 
+variable "existing_perimeter" {
+  description = "Short name of a perimeter that someone else manages, in the same access policy. The module then adds its rules to that perimeter, one resource per rule, and creates no perimeter: the projects and protected services stay as the owner set them. Set restricted_services to the services that perimeter protects. The perimeter must already have its own dry run (useExplicitDryRunSpec). Null creates a perimeter named after var.name."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.existing_perimeter == null ? true : can(regex("^[A-Za-z][A-Za-z0-9_]{0,49}$", var.existing_perimeter))
+    error_message = "existing_perimeter is the perimeter's short name, without accessPolicies/.../servicePerimeters/."
+  }
+
+  validation {
+    condition = var.existing_perimeter == null ? true : (
+      length(concat(var.staged.compute_project_numbers, var.staged.data_project_numbers, var.staged.restricted_services)) == 0 &&
+      var.vpc_accessible_services == null
+    )
+    error_message = "With existing_perimeter, the owner manages the perimeter's projects, protected services and VPC accessible services. staged can only remove rules, and vpc_accessible_services must be null."
+  }
+}
+
 variable "title" {
   description = "Title shown in the console. Defaults to the name."
   type        = string
@@ -135,7 +154,7 @@ variable "serverless" {
     Rules for serverless compute, which runs in Databricks' projects, outside your perimeter. Null means no serverless access.
 
     Where it comes from, at least one of:
-      folder_scope   "all" (recommended by Databricks) or "regional" (not tested in a live perimeter). Admits the Databricks serverless folder, which holds projects shared across Databricks customers.
+      folder_scope   "all" (recommended by Databricks) or "regional" (tested live in us-central1 and us-east4 only). Admits the Databricks serverless folder, which holds projects shared across Databricks customers.
       psc_endpoints  URIs of your dedicated endpoints to Google APIs, from your network connectivity configurations.
 
     Who it runs as, at least one, or allow_any_identity:
