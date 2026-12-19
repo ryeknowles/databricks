@@ -38,7 +38,7 @@ This adds `databricks-serverless-folder`:
 | To | Every project in the perimeter |
 | APIs | Cloud Storage, plus BigQuery if `bigquery_federation` is on |
 
-Databricks recommends the all-regions folder. Regional folders are tighter, at the cost of a change when you add a region, but they haven't been tested in a live perimeter. If you use them, prove them in dry run before you enforce.
+Databricks recommends the all-regions folder. Regional folders are tighter, at the cost of a change when you add a region. In a December 2026 test, serverless SQL warehouse reads worked with regional folders in us-central1 and us-east4; for other regions, [test them enforced](#test-serverless-rules-enforced) first.
 
 ### Which identities?
 
@@ -109,19 +109,24 @@ Wait up to 30 minutes.
 
 **3. Turn it on.** Set `enabled = true` in the endpoint's `terraform.tfvars` and apply. Then attach the network connectivity configuration to each workspace: account console > **Workspaces** > your workspace > **Update Workspace** > **Network Connectivity Configuration**. Most changes reach serverless compute within 10 minutes, but it [can take up to 24 hours](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/pl-google-apis).
 
-**4. Test, then drop the folder.** Run the serverless tests in [Deploy](deploy.md#3-read-the-dry-run-log). Then try the removal in dry run first:
-
-```hcl
-staged = {
-  remove_rules = ["databricks-serverless-folder"]
-}
-```
-
-A request that still depends on the folder now shows up in the dry-run log. When a full business cycle is clean, delete `folder_scope` and `staged`. Databricks doesn't document whether its background maintenance uses your endpoint, so watch for the workspace service accounts in particular.
+**4. Test, then drop the folder.** Prove the endpoint works on its own in an [enforced test perimeter](#test-serverless-rules-enforced) that admits the endpoint and not the folder. A staged removal in dry run isn't a test here: in a December 2026 test, the dry run didn't log serverless requests. When the test passes, delete `folder_scope`, apply, and watch the denial log. Databricks doesn't document whether its background maintenance uses your endpoint, so watch for the workspace service accounts in particular.
 
 ### Which Google APIs?
 
 `google_apis` defaults to Cloud Storage. Add `bigquery.googleapis.com` if you federate BigQuery. An empty list covers every API that supports VPC Service Controls.
+
+## Test serverless rules enforced
+
+In a December 2026 test, the dry run logged none of the requests that serverless SQL warehouses made, in three setups: a perimeter with only a dry run and no serverless rule, an enforced perimeter with the folder rule removed from its dry run with `staged`, and an enforced perimeter whose dry run had no serverless rule at all. Enforcing refused the same requests at once, and the denial log showed them. The dry run did log classic clusters and people. An earlier test, in November 2026, did log serverless requests in a dry run, so the behaviour isn't consistent.
+
+So test the serverless rule enforced, on something nobody else uses:
+
+1. Create a test project with a bucket. In Databricks, add an external location for the bucket, with one of the storage credentials the rule names.
+2. Put a perimeter around only that project, with the same serverless rule, and enforce it. The module does this with the test project in `data_project_numbers` and `enforce = true`.
+3. Read and write a table on the bucket from a serverless SQL warehouse, a serverless notebook and a serverless job. Then read the [denial log](deploy.md#3-read-the-dry-run-log): enforced denials appear within minutes.
+4. When it passes, put the same rule in the real perimeter before you enforce it.
+
+The workspace bucket is in the workspace's own project, so a test project can't cover it. List the workspace service account in the rule anyway. In the test here, a new workspace's serverless SQL warehouse failed until it was in the rule.
 
 ## Serverless runs even if you only use classic
 

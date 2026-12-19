@@ -228,7 +228,7 @@ def merge_commands(perimeter, has_dry_run, out, ingress, egress):
     if perimeter.get("etag"):
         update.append(f"  --etag={perimeter['etag']}")
     undo = rule_flags("set", enforced.get("ingressPolicies"), enforced.get("egressPolicies"), out, ("before-ingress.yaml", "before-egress.yaml"))
-    etag_note = ("\n   The etag is there so that the update fails if the perimeter changed after\n   your export." if perimeter.get("etag") else "")
+    etag_note = ("\n   The etag makes the update fail if anything in the access policy changed after\n   your export, in any perimeter. If it fails, export again and rerun this script." if perimeter.get("etag") else "")
     start = ("" if has_dry_run else
              "The perimeter has no separate dry run yet, so gcloud creates one from its\n   enforced configuration plus these files. ")
     return f"""

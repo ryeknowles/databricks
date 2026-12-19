@@ -103,6 +103,7 @@ A perimeter holds two configurations: what's enforced, and what's in dry run. Th
 - In dry run, a request that breaks a rule succeeds, and an audit log entry says it would have been refused.
 - Dry run logs only [requests that the enforced configuration allows](https://cloud.google.com/vpc-service-controls/docs/dry-run-mode). So once you've enforced, use dry run to test making the perimeter *stricter*. It can't tell you that a new "allow" rule works.
 - Access levels have no dry run. A change to an IP range goes straight to the enforced configuration.
+- In a December 2026 test, the dry run didn't log requests from serverless SQL warehouses at all, though enforcing refused them at once. It did log classic clusters and people. An earlier test, in November 2026, did log serverless requests, so don't rely on it either way: [test serverless rules enforced](serverless.md#test-serverless-rules-enforced), on a test project.
 - Changes can take [up to 30 minutes](https://cloud.google.com/vpc-service-controls/docs/manage-service-perimeters) to apply.
 
 Next: [Plan](plan.md)

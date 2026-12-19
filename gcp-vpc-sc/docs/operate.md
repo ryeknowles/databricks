@@ -20,7 +20,7 @@ Two kinds of change, tested differently:
 | Change | Risk | How to test |
 |---|---|---|
 | **Looser**: a new rule, identity or source | Opens more than you meant | Review. Dry run can't show that it works, because it only logs what the enforced rules allow |
-| **Stricter**: a new project or API, or a rule removed | Blocks something in use | `staged`, which changes only the dry run |
+| **Stricter**: a new project or API, or a rule removed | Blocks something in use | `staged`, which changes only the dry run. For serverless rules, use an [enforced test](serverless.md#test-serverless-rules-enforced): in a December 2026 test, the dry run didn't log serverless requests |
 
 ### Add a project
 
@@ -50,7 +50,7 @@ gcloud services list --enabled --project=PROJECT_ID --format='value(config.name)
 
 ```hcl
 staged = {
-  remove_rules = ["databricks-serverless-folder"]
+  remove_rules = ["analysts-from-corporate-vpc"]
 }
 ```
 
@@ -65,6 +65,8 @@ Set `alert_emails` in the template. It creates:
 It covers **every** perimeter in the organization, not only this one. To limit it, use the [`violation-alerts`](../modules/violation-alerts) module directly with `parent = "folders/FOLDER_NUMBER"`.
 
 The bucket matters more than the email. People who are locked out of a project can't read its logs.
+
+The first apply can fail at the alert policy while Google makes the new metric usable, which can take up to 10 minutes. Apply again after that.
 
 ## Keep the Databricks numbers current
 

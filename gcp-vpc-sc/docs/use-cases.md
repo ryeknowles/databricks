@@ -8,6 +8,7 @@ Each section says when to use it, what to add to `terraform.tfvars`, and what to
 | [Classic and serverless](#classic-and-serverless) | [BigQuery federation](#bigquery-federation) | [BI tools and Cloud Fetch](#bi-tools-and-cloud-fetch) |
 | [Serverless only](#serverless-only) | [Customer-managed keys in another project](#customer-managed-keys-in-another-project) | [Creating workspaces inside the perimeter](#creating-workspaces-inside-the-perimeter) |
 | [Serverless through a dedicated endpoint](#serverless-through-a-dedicated-endpoint) | [Audit log delivery](#audit-log-delivery) | [Sharing data with other organizations](#sharing-data-with-other-organizations) |
+| | [Projects in an Assured Workloads folder](#projects-in-an-assured-workloads-folder) | |
 
 ## Classic compute only
 
@@ -121,6 +122,30 @@ The rule admits one identity, `log-delivery@databricks-prod-master.iam.gservicea
 
 **Check:** new files arrive in the bucket. Delivery [begins up to an hour](https://docs.databricks.com/gcp/en/admin/account-settings/audit-log-delivery) after you set it up, and events typically arrive within an hour after that.
 
+## Projects in an Assured Workloads folder
+
+**When:** your Databricks projects sit in an [Assured Workloads](https://cloud.google.com/assured-workloads/docs/overview) folder, for example one with a US data boundary.
+
+The folder sets organization policies on everything in it, such as the locations and APIs that can be used. It doesn't create a perimeter. For FedRAMP High and IL4, Google [recommends](https://cloud.google.com/assured-workloads/docs/configure-vpc-sc) a VPC Service Controls perimeter around the regulated environment. This module puts projects in the perimeter, so list the folder's projects in `compute_project_numbers` and `data_project_numbers` as usual. VPC Service Controls can also [hold folders as members](https://cloud.google.com/vpc-service-controls/docs/release-notes), which this module doesn't do.
+
+**Add:** nothing specific to Assured Workloads. Check these instead:
+
+- **Protected services.** Google says to restrict the services that are in scope for the folder. The folder's `gcp.restrictServiceUsage` policy lists the APIs it allows:
+
+  ```bash
+  gcloud org-policies describe gcp.restrictServiceUsage --effective --folder=FOLDER_NUMBER
+  ```
+
+  The list can lag. Google adds BigQuery to a new folder only after an internal process, and then you [allow it](https://cloud.google.com/assured-workloads/docs/supported-products) with **Review Available Updates**. In the new folder tested here, BigQuery wasn't on the list yet. Keep `bigquery.googleapis.com` in `restricted_services` if you use BigQuery or may later.
+- **The admin project stays outside the folder.** The folder's location policy applies to the log bucket too. A US Data Boundary folder refused a log bucket in `global`, the alert module's default. The admin project is outside the perimeter anyway; keep it outside the folder as well.
+- **Domain restricted sharing.** If your organization limits which domains can be granted roles, allow [Databricks' customer ID, `C01p0oudw`](https://docs.databricks.com/gcp/en/getting-started/free-trial#requirements), as well as your own, on the workspace and data projects. Databricks grants roles to its service accounts in the workspace project, and you grant your storage credentials' service accounts roles on your buckets.
+
+**Tested:** in a free US Data Boundary folder, a classic workspace (Databricks-managed VPC, us-east4) was created in a project in the folder. The template was applied around that project and a data project in the same folder, then enforced. Classic reads and writes and serverless SQL warehouse reads worked. Details in [TESTING.md](../TESTING.md).
+
+**Check:** the folder's policies only restrict what's inside it. Databricks' control plane and serverless compute run in Databricks' projects, outside both the folder and the perimeter, so the rules in this repository decide what they can reach. Whether that meets your regime is for your compliance team to decide.
+
+**Watch for:** Premium data boundaries, such as IL4 or FedRAMP High, add controls that the free US Data Boundary doesn't, such as who can provide support. The test here didn't cover them.
+
 ## People and pipelines
 
 **When:** always, in some form. Without these rules, enforcing locks out your own team.
@@ -139,6 +164,7 @@ The rule admits one identity, `log-delivery@databricks-prod-master.iam.gservicea
 **Watch for:**
 
 - If the office's public address changes, every administrator loses access at once. Fix the access level; that's possible from anywhere.
+- Some VPN and secure web gateway services run on Google Cloud. In the test here, requests through one reached Google from the VPN service's own Google Cloud project: the denial log showed that project as the `source`, with `NETWORK_NOT_IN_SAME_SERVICE_PERIMETER`, as well as a public `callerIp`. Check that an IP-based access level matches such requests before you rely on it.
 - Roles such as Organization Administrator, or Owner on the organization, don't bypass a perimeter.
 - Google redacts some callers in denial logs, so a `NO_MATCHING_ACCESS_LEVEL` entry may not name the person.
 
@@ -180,6 +206,6 @@ Recipients read your buckets [directly, with temporary credentials or pre-signed
 |---|---|
 | **Share from a separate project outside the perimeter** (recommended) | You copy the shared tables there. The perimeter stays simple |
 | Admit the recipient's network | Like the [Cloud Fetch](#bi-tools-and-cloud-fetch) rule, with the recipient's addresses, also allowing `google.storage.objects.list`. You depend on their network |
-| Admit their serverless compute | The folder rule already covers the source. List the identity that the dry-run log shows |
+| Admit their serverless compute | The folder rule already covers the source. List the identity that an enforced test's denial log shows |
 
 When you **receive** a share, clusters in the perimeter read the provider's bucket. That's egress, and needs an `egress_rules` entry for the provider's project number.

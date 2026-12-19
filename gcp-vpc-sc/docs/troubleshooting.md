@@ -8,7 +8,7 @@ A refused request returns `403` with a message like this:
 Request is prohibited by organization's policy. vpcServiceControlsUniqueIdentifier: AbCdEf...
 ```
 
-If you don't see `vpcServiceControlsUniqueIdentifier`, it's IAM or the network, not the perimeter. In Databricks the message can be inside a longer stack trace, so search the driver log or query error for it.
+Some tools put their own words first. `gcloud storage` puts `does not have permission to access` before the perimeter's message. If you don't see `vpcServiceControlsUniqueIdentifier`, it's IAM or the network, not the perimeter. In Databricks the message can be inside a longer stack trace, so search the driver log or query error for it.
 
 **Service needs restoring now?** [Roll back](deploy.md#roll-back), then investigate. The denials stay in the log.
 
@@ -71,5 +71,6 @@ In each violation, `source` is usually the caller's project or network, and `tar
 - `gcloud logging read` covers one day unless you set `--freshness` or a timestamp.
 - If you protect `logging.googleapis.com`, reading logs from outside is refused too, and adds its own denial to the log.
 - Cloud Storage entries [don't always have the right method name](https://cloud.google.com/vpc-service-controls/docs/supported-products#table_storage). Filter on the service instead.
-- In live testing, a refused request from a cluster to a project in **another organization** left no entry in our logs. Don't count on the log to show blocked exfiltration attempts.
+- In one live test, a refused request from a cluster to a project in **another organization** left no entry in our logs. In a later test, a cluster's refused listing of a public bucket in another organization was logged. Don't count on the log to show every blocked exfiltration attempt.
+- In a December 2026 test, the dry run didn't log requests from serverless SQL warehouses at all. See [Test serverless rules enforced](serverless.md#test-serverless-rules-enforced).
 - Requests to APIs that don't support VPC Service Controls are refused at the restricted VIP with a `403` and [no log entry](https://cloud.google.com/vpc-service-controls/docs/vpc-accessible-services).

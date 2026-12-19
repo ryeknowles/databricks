@@ -80,7 +80,7 @@ Each has a ready-made block for `terraform.tfvars`.
 
 ## Before you rely on it
 
-- **Start in dry run, whatever this guide says.** Databricks' documentation says the controls a deployment needs [vary and can change over time](https://docs.databricks.com/gcp/en/lakehouse-architecture/deployment-guide/network), and that it doesn't offer a fixed least-privilege configuration with an SLA. Your dry-run log is the real test.
+- **Start in dry run, whatever this guide says.** Databricks' documentation says the controls a deployment needs [vary and can change over time](https://docs.databricks.com/gcp/en/lakehouse-architecture/deployment-guide/network), and that it doesn't offer a fixed least-privilege configuration with an SLA. Your dry-run log is the real test, except for serverless compute: in a December 2026 test the dry run didn't log requests from serverless SQL warehouses at all. [Test serverless rules enforced](docs/serverless.md#test-serverless-rules-enforced) instead.
 - **Not everything here has been tested live.** [TESTING.md](TESTING.md) says what was tested, what comes from documentation only, and what's narrower than Databricks' own example.
 - This is a community project. It isn't an official Databricks or Google product, and neither supports it.
 
