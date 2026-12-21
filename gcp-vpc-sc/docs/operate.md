@@ -77,7 +77,7 @@ python scripts/update_regions.py --check   # compare with Databricks' page
 python scripts/update_regions.py           # update regions.json and docs/regions.md
 ```
 
-A [workflow](../.github/workflows/regions.yml) in this repository runs the check every Monday. If you copy the module into your own repository, copy the workflow too, or pin a version of this one and update it on purpose.
+A [workflow](../../.github/workflows/vpc-sc-regions.yml) in this repository runs the check every Monday. If you copy the module into your own repository, copy the workflow too, or pin a version of this one and update it on purpose.
 
 An update can add a source to your ingress rules. Read the diff, as you would for any rule.
 

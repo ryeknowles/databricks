@@ -58,10 +58,12 @@ Run and pull request numbers in the documents refer to the original lab reposito
 
 ## Repository layout
 
+This folder was a repository of its own, and it runs as one: GitHub runs workflows only from a repository's root `.github/workflows/`, so to use it, copy the folder's contents, `.github/` included, into a new repository. Paths below are relative to this folder.
+
 | Path | Terraform root | State prefix | Runs as |
 |---|---|---|---|
 | `bootstrap/` | The pipeline's authentication: Google workload identity pool and provider, apply and plan identities, state bucket; the Databricks automation principal and its federation policy | administrators' own bucket | Administrators, locally, once |
-| repository root (`main.tf`, `psc.tf`, `frontend.tf`, `testvm.tf`) | GCP: VPCs, PSC endpoints, private DNS zone and response policy, the self-hosted runner VM and NAT | `terraform/test` | `gha-apply` on `main`; `gha-plan` (read-only) on pull requests |
+| folder root (`main.tf`, `psc.tf`, `frontend.tf`, `testvm.tf`) | GCP: VPCs, PSC endpoints, private DNS zone and response policy, the self-hosted runner VM and NAT | `terraform/test` | `gha-apply` on `main`; `gha-plan` (read-only) on pull requests |
 | `databricks/` | Databricks account: endpoint registrations, network configurations, private access settings, workspaces (REST provider), permission assignment, workspace DNS names | `terraform/databricks` | The automation principal on `github-oidc`, `main` only, plus `gha-apply`'s Google token |
 | `first-design/` | Use case test U0 only: the first design's provider sign-in, read only, no state | none | The apply identity, through the provider's `google_service_account` |
 | `workspace/` | Inside a workspace: a cluster policy and a cluster; entitlements for Entra groups (`entitlements.tf`) | `terraform/workspace` | The automation principal, from the self-hosted runner, through the front-end endpoint |

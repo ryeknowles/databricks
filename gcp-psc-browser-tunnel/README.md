@@ -72,20 +72,20 @@ You don't need to work these out: `test-iam` (`3-Test-Iam.ps1`) names the ones y
 On macOS or Linux:
 
 ```bash
-git clone https://github.com/ryeknowles/databricks-gcp-psc-browser-tunnel.git
-cd databricks-gcp-psc-browser-tunnel
+git clone https://github.com/ryeknowles/databricks.git
+cd databricks/gcp-psc-browser-tunnel
 ./psc.sh setup
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-git clone https://github.com/ryeknowles/databricks-gcp-psc-browser-tunnel.git
-cd databricks-gcp-psc-browser-tunnel
+git clone https://github.com/ryeknowles/databricks.git
+cd databricks/gcp-psc-browser-tunnel
 .\psc.cmd setup
 ```
 
-Or download the ZIP from GitHub, extract it, and double-click `psc.cmd`. `psc.cmd` runs the scripts without any change to PowerShell's execution policy, unless Group Policy sets that policy, which overrides it ([about_Execution_Policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies)).
+Or download the repository's ZIP from GitHub, extract it, and double-click `psc.cmd` in the `gcp-psc-browser-tunnel` folder. `psc.cmd` runs the scripts without any change to PowerShell's execution policy, unless Group Policy sets that policy, which overrides it ([about_Execution_Policies](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_execution_policies)).
 
 `setup` runs these steps in order, with the same questions on both platforms, and stops when a step fails, saying what to fix:
 

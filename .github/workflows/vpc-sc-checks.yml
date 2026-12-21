@@ -1,9 +1,11 @@
-name: Checks
+name: gcp-vpc-sc checks
 
 on:
   push:
     branches: [main]
+    paths: ["gcp-vpc-sc/**", ".github/workflows/vpc-sc-checks.yml"]
   pull_request:
+    paths: ["gcp-vpc-sc/**", ".github/workflows/vpc-sc-checks.yml"]
 
 permissions:
   contents: read
@@ -22,4 +24,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pyyaml
-      - run: bash scripts/check.sh
+      - run: bash gcp-vpc-sc/scripts/check.sh

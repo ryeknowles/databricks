@@ -31,8 +31,8 @@ This creates a perimeter in **dry run**. It logs what would be blocked, and bloc
 You need Terraform 1.9 or later, the Access Context Manager Admin role on your Google Cloud organization, Service Usage Consumer (or another role with `serviceusage.services.use`) on the admin project, and the [project numbers](docs/plan.md#2-fill-in-the-worksheet) of your Databricks projects. The email alert also needs [logging roles](docs/plan.md#3-get-access); set `alert_emails = null` to skip it.
 
 ```bash
-git clone https://github.com/ryeknowles/databricks-gcp-vpc-sc.git
-cd databricks-gcp-vpc-sc/template
+git clone https://github.com/ryeknowles/databricks.git
+cd databricks/gcp-vpc-sc/template
 cp terraform.tfvars.example terraform.tfvars   # then replace every value
 
 gcloud auth application-default login

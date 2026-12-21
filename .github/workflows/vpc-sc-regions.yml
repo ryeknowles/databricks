@@ -1,7 +1,7 @@
-name: Databricks project numbers
+name: gcp-vpc-sc Databricks project numbers
 
 # Fails when Databricks' page no longer matches regions.json. To fix it, run
-# scripts/update_regions.py, review the difference, and commit.
+# gcp-vpc-sc/scripts/update_regions.py, review the difference, and commit.
 
 on:
   schedule:
@@ -20,4 +20,4 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python scripts/update_regions.py --check
+      - run: python gcp-vpc-sc/scripts/update_regions.py --check
