@@ -3,6 +3,10 @@
 # label gha-test-fe, and runs it as a service under its own user, ghrunner,
 # which has no sudo. Run by a person, on the VM, from their OS Login account:
 #
+# For a private repository only: in a public one, a fork's pull request can run
+# code on this persistent runner (README, "Keep the self-hosted runner out of
+# public repositories").
+#
 #   gcloud compute scp scripts/register-runner.sh fe-test-vm:register-runner.sh --zone us-central1-a --project <project> --tunnel-through-iap
 #     (a destination relative to the home directory: on Windows, gcloud copies
 #     with PuTTY's pscp, which doesn't expand ~ and names the file "~")

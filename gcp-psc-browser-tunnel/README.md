@@ -133,7 +133,7 @@ On Windows, run the same commands as `.\psc.cmd <command>`, with the options wri
 Someone who uses a VM that already exists needs fewer roles: `check` checks only those, and so does `setup` once it can see the VM. This path hasn't been tested with a second account yet.
 
 1. Grant them `roles/iap.tunnelResourceAccessor`, `roles/compute.osLogin`, and `roles/compute.viewer` on the VM project, plus `roles/compute.networkViewer` on the network project if it's a separate one, and `roles/compute.osLoginExternalUser` on the organization if they're from outside it. These don't include starting the VM, so the VM has to be running when they open the tunnel, or they also need `compute.instances.start`. `test-iam` suggests `roles/compute.instanceAdmin` on the project for that, which can also create and delete VMs there; granted on the VM itself, a role covers only that VM, though `test-iam` doesn't see grants on a single VM.
-2. Give them a copy of your `psc-browser-tunnel.env` without the `GCLOUD_ACCOUNT`, `SSH_KEY`, `CHROME_PROFILE_DIR`, and `AUTO_STOP` lines, which hold your account, your paths, and your stop setting. The rest is project, network, and workspace names, with no secrets.
+2. Give them a copy of your `psc-browser-tunnel.env` without the `GCLOUD_ACCOUNT`, `SSH_KEY`, `CHROME_PROFILE_DIR`, and `AUTO_STOP` lines, which hold your account, your paths, and your stop setting. The rest is project, network, and workspace names, with no secrets. The scripts read the file as data and check that each value has the form Google Cloud gives it (a project ID, a zone, a `gcp.databricks.com` URL, and so on), so a settings file can't carry commands; a value that fails stops the script and names the setting.
 3. They put the file in the top folder of their own copy of this repository. `./psc.sh check` (`.\psc.cmd check`) then checks their roles, the firewall, and the workspace.
 4. They run `./psc.sh` (`.\psc.cmd`). With a settings file, that opens the tunnel; the first time, it creates their SSH key and adds it to their OS Login profile. `./psc.sh shortcut` adds the shortcut.
 
@@ -308,9 +308,9 @@ For a Windows Server jump VM instead, set `IMAGE_PROJECT=windows-cloud`, `IMAGE_
    |---|---|---|
    | Settings, and the copy `setup` keeps when it changes them | `psc-browser-tunnel.env` and `psc-browser-tunnel.env.bak` in your copy | the same |
    | The SSH key (`SSH_KEY`) | `~/.ssh/psc_jump` and `psc_jump.pub` | `~\.ssh\psc_jump` and `psc_jump.pub` |
-   | The Chrome profile (`CHROME_PROFILE_DIR`) and saved state: the OS Login user and the VM's host keys | `~/.psc-browser-tunnel` | `~\.psc-browser-tunnel` |
+   | The Chrome profile (`CHROME_PROFILE_DIR`) and saved state: the OS Login user, the VM's host keys, and on macOS and Linux the IAP tunnel's logs | `~/.psc-browser-tunnel` | `~\.psc-browser-tunnel` |
    | Shortcuts | macOS: `~/Desktop/Databricks via <VM_NAME>.command` and `~/Applications/Databricks via <VM_NAME>.app`. Linux: `~/.local/share/applications/databricks-via-<VM_NAME>.desktop` and its copy on the Desktop | `Databricks via <VM_NAME>.lnk` on the Desktop and in the Start menu |
-   | The IAP tunnel's logs | `$TMPDIR/psc-browser-tunnel` (`/tmp` on Linux) | `$env:TEMP\psc-browser-tunnel` |
+   | The IAP tunnel's logs | `~/.psc-browser-tunnel/logs` (earlier versions: `$TMPDIR/psc-browser-tunnel`, `/tmp` on Linux) | `$env:TEMP\psc-browser-tunnel` |
 
    With the default names, on Windows, from your copy:
 

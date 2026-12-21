@@ -60,9 +60,48 @@ function Read-PscSettings {
     $s['CHROME_PROFILE_DIR'] = Join-Path $HOME ".psc-browser-tunnel\chrome-$($s['VM_NAME'])"
   }
   $s['CONFIG_FILE'] = $file
+  Assert-SettingValues $s
   # Every gcloud call runs as this account; the active configuration stays as it is.
   if ($s['GCLOUD_ACCOUNT']) { $env:CLOUDSDK_CORE_ACCOUNT = $s['GCLOUD_ACCOUNT'] }
   return $s
+}
+
+# The values reach gcloud.cmd (through cmd.exe), ssh and Chrome command lines, a script run
+# on the VM, and the shortcuts, and a settings file can come from a teammate. Each must have
+# the form Google Cloud gives it, so none can carry command syntax. CHANGE-ME is the
+# placeholder 0-Find-Settings.ps1 writes; Assert-Settings treats it as missing.
+function Assert-SettingValues($s) {
+  $name = @('^[a-z]([-a-z0-9]{0,61}[a-z0-9])?\z', 'a name of lowercase letters, digits and hyphens')
+  $project = @('^([a-z0-9][-a-z0-9.]*:)?[a-z][-a-z0-9]{4,28}[a-z0-9]\z', 'a project ID')
+  $region = @('^[a-z]+-[a-z]+[0-9]+\z', 'a region such as us-east1')
+  $label = '[a-z][-_a-z0-9]{0,62}=[-_a-z0-9]{0,63}'
+  $path = @('^[^"%&|<>^\p{Cc}]+\z', 'a path without " % & | < > ^')
+  $flag = @('^[01]\z', '0 or 1')
+  $port = @('^[1-9][0-9]{0,4}\z', 'a port number')
+  $rules = [ordered]@{
+    PROJECT = $project; NETWORK_PROJECT = $project; IMAGE_PROJECT = $project
+    NETWORK = $name; SUBNET = $name; VM_NAME = $name; TAG = $name; FW_RULE = $name
+    IMAGE_FAMILY = $name; MACHINE_TYPE = $name
+    REGION = $region; WORKSPACE_REGION = $region
+    ZONE = @('^[a-z]+-[a-z]+[0-9]+-[a-z]\z', 'a zone such as us-east1-b')
+    WORKSPACE_URL = @('^(https?://)?[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?(\.[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?)*\.gcp\.databricks\.com(/[-A-Za-z0-9/?=#._~]*)?\z',
+      'https://<workspace-id>.<n>.gcp.databricks.com')
+    SOCKS_PORT = $port; RDP_PORT = $port
+    MODE = @('^(split|all)\z', 'split or all')
+    LABELS = @("^$label(,$label)*\z", 'key=value pairs, comma-separated')
+    KMS_KEY = @('^projects/[-a-z0-9.:]+/locations/[-a-z0-9]+/keyRings/[-_A-Za-z0-9]+/cryptoKeys/[-_A-Za-z0-9]+\z',
+      'projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>')
+    GCLOUD_ACCOUNT = @('^[-A-Za-z0-9._+]+@[-A-Za-z0-9.]+\z', 'an account email')
+    DRY_RUN = $flag; AUTO_STOP = $flag
+    OS_LOGIN_KEY_TTL = @('^([0-9]+[dhmsDHMS])+\z', 'a duration such as 1d or 12h')
+    SSH_KEY = $path; CHROME_PROFILE_DIR = $path
+  }
+  foreach ($k in $rules.Keys) {
+    $v = "$($s[$k])"
+    if ($v -and $v -cne 'CHANGE-ME' -and ($v -cnotmatch $rules[$k][0] -or ($k -like '*_PORT' -and [int]$v -gt 65535))) {
+      throw "$k isn't valid ($($rules[$k][1])): $v"
+    }
+  }
 }
 
 function Assert-Settings {

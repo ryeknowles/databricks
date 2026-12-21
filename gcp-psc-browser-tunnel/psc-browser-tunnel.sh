@@ -68,7 +68,9 @@ CONFIG=${CONFIG:-$SCRIPT_DIR/psc-browser-tunnel.env}
 STATE_DIR="$HOME/.psc-browser-tunnel"
 # The steps someone who uses an existing VM runs: test-iam checks these for setup and check-all.
 USE_COMMANDS=test-firewall,check,tunnel,test-path
-LOG_DIR="${TMPDIR:-/tmp}/psc-browser-tunnel"
+# In the home folder, not /tmp: on a shared Linux host another user could make
+# /tmp/psc-browser-tunnel first and point the log names at files of yours.
+LOG_DIR="$STATE_DIR/logs"
 IAP_RANGE=35.235.240.0/20
 
 SETTINGS="PROJECT NETWORK_PROJECT REGION WORKSPACE_REGION ZONE NETWORK SUBNET WORKSPACE_URL
@@ -133,6 +135,39 @@ TUNNEL_STATE="$STATE_DIR/tunnel-$VM_NAME.state"
 SELF_PATH="$SCRIPT_DIR/psc-browser-tunnel.sh"
 case "$SSH_KEY" in "~/"*) SSH_KEY="$HOME/${SSH_KEY#\~/}" ;; esac
 case "$CHROME_PROFILE_DIR" in "~/"*) CHROME_PROFILE_DIR="$HOME/${CHROME_PROFILE_DIR#\~/}" ;; esac
+
+# The values reach gcloud, ssh and Chrome command lines, a script run on the VM, and the
+# shortcuts, and a settings file can come from a teammate. Each must have the form Google
+# Cloud gives it, so none can carry shell or AppleScript syntax. CHANGE-ME is the placeholder
+# find-settings writes; need treats it as missing.
+check_setting() { # name, extended regex, what it should look like
+  local v=${!1}
+  [ -z "$v" ] || [ "$v" = CHANGE-ME ] || [[ "$v" =~ $2 ]] || { echo "error: $1 isn't valid ($3): $v" >&2; exit 1; }
+}
+RE_NAME='^[a-z]([-a-z0-9]{0,61}[a-z0-9])?$'
+RE_PROJECT='^([a-z0-9][-a-z0-9.]*:)?[a-z][-a-z0-9]{4,28}[a-z0-9]$'
+RE_LABEL='[a-z][-_a-z0-9]{0,62}=[-_a-z0-9]{0,63}'
+RE_PATH='^[^"%&|<>^[:cntrl:]]+$'
+for v in PROJECT NETWORK_PROJECT IMAGE_PROJECT; do check_setting "$v" "$RE_PROJECT" "a project ID"; done
+for v in NETWORK SUBNET VM_NAME TAG FW_RULE IMAGE_FAMILY MACHINE_TYPE; do
+  check_setting "$v" "$RE_NAME" "a name of lowercase letters, digits and hyphens"
+done
+for v in REGION WORKSPACE_REGION; do check_setting "$v" '^[a-z]+-[a-z]+[0-9]+$' "a region such as us-east1"; done
+check_setting ZONE '^[a-z]+-[a-z]+[0-9]+-[a-z]$' "a zone such as us-east1-b"
+check_setting WORKSPACE_URL '^(https?://)?[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?(\.[A-Za-z0-9]([-A-Za-z0-9]*[A-Za-z0-9])?)*\.gcp\.databricks\.com(/[-A-Za-z0-9/?=#._~]*)?$' \
+  "https://<workspace-id>.<n>.gcp.databricks.com"
+for v in SOCKS_PORT RDP_PORT; do
+  check_setting "$v" '^[1-9][0-9]{0,4}$' "a port number"
+  [ "${!v}" -le 65535 ] || { echo "error: $v isn't valid (a port number): ${!v}" >&2; exit 1; }
+done
+check_setting MODE '^(split|all)$' "split or all"
+check_setting LABELS "^$RE_LABEL(,$RE_LABEL)*\$" "key=value pairs, comma-separated"
+check_setting KMS_KEY '^projects/[-a-z0-9.:]+/locations/[-a-z0-9]+/keyRings/[-_A-Za-z0-9]+/cryptoKeys/[-_A-Za-z0-9]+$' \
+  "projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>"
+check_setting GCLOUD_ACCOUNT '^[-A-Za-z0-9._+]+@[-A-Za-z0-9.]+$' "an account email"
+for v in DRY_RUN AUTO_STOP; do check_setting "$v" '^[01]$' "0 or 1"; done
+check_setting OS_LOGIN_KEY_TTL '^([0-9]+[dhmsDHMS])+$' "a duration such as 1d or 12h"
+for v in SSH_KEY CHROME_PROFILE_DIR; do check_setting "$v" "$RE_PATH" 'a path without " % & | < > ^'; done
 
 # Every gcloud call runs as this account; the active configuration stays as it is.
 [ -n "$GCLOUD_ACCOUNT" ] && export CLOUDSDK_CORE_ACCOUNT="$GCLOUD_ACCOUNT"
