@@ -1,0 +1,23 @@
+name: Databricks project numbers
+
+# Fails when Databricks' page no longer matches regions.json. To fix it, run
+# scripts/update_regions.py, review the difference, and commit.
+
+on:
+  schedule:
+    - cron: "17 13 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python scripts/update_regions.py --check

@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Group VPC Service Controls denials so you can see which rules are missing.
+
+    gcloud logging read \\
+      'protoPayload.metadata."@type"="type.googleapis.com/google.cloud.audit.VpcServiceControlAuditMetadata"' \\
+      --project=PROJECT_IN_THE_PERIMETER --freshness=7d --format=json > denials.json
+
+    python scripts/summarize_violations.py denials.json
+
+Reads a file or standard input. Each group is one caller, API, direction and
+other side, with the likely cause. It suggests where to look; whether a caller
+should have access is still your decision.
+"""
+
+import argparse
+import collections
+import json
+import re
+import sys
+from pathlib import Path
+
+CATALOG = json.loads((Path(__file__).resolve().parent.parent / "modules" / "databricks-vpc-sc" / "regions.json").read_text(encoding="utf-8"))
+
+ROLES = {
+    "control_plane_projects": "control plane",
+    "unity_catalog_projects": "Unity Catalog",
+    "asset_projects": "asset project",
+    "audit_log_projects": "audit log delivery",
+    "system_tables_projects": "system tables",
+}
+
+
+def databricks_projects():
+    """Project number -> what Databricks uses it for, and in which regions."""
+    found = collections.defaultdict(lambda: collections.defaultdict(set))
+    for region, values in CATALOG["regions"].items():
+        for field, role in ROLES.items():
+            for number in values[field]:
+                found[number][role].add(region)
+    names = {}
+    for number, roles in found.items():
+        # Audit log delivery shares some control plane projects. Name the
+        # narrower use first, and don't list every region for a global project.
+        parts = [f"{role}, {next(iter(regions))}" if len(regions) == 1 else role for role, regions in sorted(roles.items(), key=lambda r: len(r[1]))]
+        names[number] = "Databricks " + " / ".join(parts)
+    return names
+
+
+KNOWN = databricks_projects()
+
+
+def describe(resource):
+    number = (resource or "").rpartition("/")[2]
+    return f"{resource} ({KNOWN[number]})" if number in KNOWN else resource or "not recorded"
+
+
+def caller_kind(principal):
+    if re.match(r"db-uc-credential-", principal):
+        return "storage credential"
+    if re.match(r"db-uc-", principal):
+        # Such as the system tables service account, db-uc-storage-... in most
+        # regions. In me-central2 and southamerica-east1 Databricks publishes it as
+        # db-uc-credential-..., so it's labelled a storage credential there.
+        return "Databricks Unity Catalog service account"
+    if re.match(r"db-\d+@prod-gcp-", principal):
+        return "workspace service account"
+    if principal.startswith("log-delivery@databricks-prod-master"):
+        return "audit log delivery"
+    if principal.endswith("gserviceaccount.com"):
+        return "service account"
+    return "person" if "@" in principal else "unknown caller"
+
+
+def advice(direction, reason, principal, source, target):
+    kind = caller_kind(principal)
+    source_number = (source or "").rpartition("/")[2]
+    target_number = (target or "").rpartition("/")[2]
+    if reason == "SERVICE_NOT_ALLOWED_FROM_VPC":
+        return "The API isn't in vpc_accessible_services. Add it there, not as a rule."
+    if direction == "egress":
+        if target_number in KNOWN:
+            return "Classic compute reaching a Databricks project. Check regions and classic_compute.enabled; for system tables, set classic_compute.system_tables_egress."
+        return "Something inside reached a project outside. If that's intended, add an egress_rules entry for the project, or bring it into the perimeter."
+    if kind == "audit log delivery":
+        return "Set audit_log_delivery to the project with the bucket."
+    if source_number in KNOWN:
+        return "A Databricks project. Check that regions lists this workspace's region, and workspace_creation if you're creating one."
+    if kind in ("storage credential", "workspace service account", "Databricks Unity Catalog service account") and source:
+        return "Databricks, but not a control plane project, so probably serverless compute. Check serverless: source and service account."
+    if reason == "NO_MATCHING_ACCESS_LEVEL":
+        return "The caller's address matches no access level. Check the address, then access_levels and ingress_rules."
+    return "A caller outside the perimeter. If it should have access, add an ingress_rules entry for this identity and source."
+
+
+def flatten(entries):
+    for entry in entries:
+        payload = entry.get("protoPayload", {})
+        metadata = payload.get("metadata", {})
+        if "VpcServiceControlAuditMetadata" not in metadata.get("@type", ""):
+            continue
+        common = {
+            "principal": payload.get("authenticationInfo", {}).get("principalEmail") or "not recorded",
+            "service": payload.get("serviceName", "not recorded"),
+            "method": payload.get("methodName", "not recorded"),
+            "reason": metadata.get("violationReason", "not recorded"),
+            "mode": "dry run" if metadata.get("dryRun") else "ENFORCED",
+            "time": entry.get("timestamp", ""),
+            "address": payload.get("requestMetadata", {}).get("callerIp", ""),
+        }
+        violations = [("ingress", v) for v in metadata.get("ingressViolations", [])] + [("egress", v) for v in metadata.get("egressViolations", [])]
+        for direction, violation in violations or [("not recorded", {})]:
+            yield {**common, "direction": direction, "source": violation.get("source", ""), "target": violation.get("targetResource", "")}
+
+
+def count(number, one, many):
+    return f"{number} {one if number == 1 else many}"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("file", nargs="?", help="JSON from gcloud logging read --format=json; standard input if omitted")
+    parser.add_argument("--fail-if-any", action="store_true", help="exit 1 if there are denials, to use this as a gate before enforcing")
+    args = parser.parse_args()
+
+    # utf-8-sig accepts the byte order mark that PowerShell's > adds.
+    raw = Path(args.file).read_bytes() if args.file else sys.stdin.buffer.read()
+    text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+    entries = json.loads(text) if text.strip() else []
+
+    groups = collections.defaultdict(list)
+    for v in flatten(entries):
+        groups[(v["mode"], v["direction"], v["principal"], v["service"], v["reason"], v["source"], v["target"])].append(v)
+    if not groups:
+        print(f"No VPC Service Controls denials in {len(entries)} log entries.")
+        return 0
+
+    print(f"{count(len(groups), 'group', 'groups')} of denials in {count(len(entries), 'log entry', 'log entries')}, largest first.")
+    for (mode, direction, principal, service, reason, source, target), items in sorted(groups.items(), key=lambda g: -len(g[1])):
+        times = sorted(i["time"] for i in items)
+        methods = collections.Counter(i["method"] for i in items).most_common(3)
+        addresses = sorted({i["address"] for i in items if i["address"]})
+        print(f"\n{len(items)}x  {mode}  {direction}  {service}  {reason}")
+        print(f"  caller:  {principal} ({caller_kind(principal)})")
+        print(f"  from:    {describe(source) if source else 'no Google Cloud network recorded' + (', address ' + ', '.join(addresses[:3]) if addresses else '')}")
+        print(f"  to:      {describe(target)}")
+        print(f"  methods: {', '.join(m for m, _ in methods)}")
+        print(f"  seen:    {times[0]} to {times[-1]}")
+        print(f"  look at: {advice(direction, reason, principal, source, target)}")
+    return 1 if args.fail_if_any else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

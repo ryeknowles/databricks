@@ -1,0 +1,177 @@
+# Builds the rules twice: once for the enforced configuration and once for the
+# dry run, which also carries whatever is in var.staged.
+
+locals {
+  catalog = jsondecode(file("${path.module}/regions.json"))
+  regions = [for r in var.regions : local.catalog.regions[r]]
+
+  control_plane_projects = distinct(flatten([for r in local.regions : r.control_plane_projects]))
+  unity_catalog_projects = distinct(flatten([for r in local.regions : r.unity_catalog_projects]))
+  asset_projects         = distinct(flatten([for r in local.regions : r.asset_projects]))
+  audit_log_projects     = distinct(flatten([for r in local.regions : r.audit_log_projects]))
+  system_tables_projects = distinct(flatten([for r in local.regions : r.system_tables_projects]))
+  creation_projects      = var.classic_compute.workspace_creation ? local.catalog.regions["us-central1"].control_plane_projects : []
+
+  serverless_folders = var.serverless == null ? [] : (
+    var.serverless.folder_scope == "all" ? [local.catalog.all_regions_serverless_folder] :
+    var.serverless.folder_scope == "regional" ? distinct([for r in local.regions : r.serverless_folder]) : []
+  )
+  serverless_psc_endpoints = var.serverless == null ? [] : [for e in var.serverless.psc_endpoints : local.psc_names[e]]
+  serverless_identities = var.serverless == null ? [] : distinct(concat(
+    [for a in var.serverless.storage_credential_service_accounts : "serviceAccount:${trimprefix(a, "serviceAccount:")}"],
+    [for a in var.serverless.workspace_service_accounts : "serviceAccount:${trimprefix(a, "serviceAccount:")}"],
+    var.serverless.other_identities,
+  ))
+
+  # An endpoint can be written as a Compute API URL or a bare path. Keep the
+  # projects/... part and add the prefix the perimeter API asks for.
+  psc_names = {
+    for e in distinct(concat(
+      var.serverless == null ? [] : var.serverless.psc_endpoints,
+      flatten([for r in values(var.ingress_rules) : r.source_psc_endpoints]),
+    )) : e => "//compute.googleapis.com/${try(regex("projects/[^/]+/global/forwardingRules/[^/]+$", e), e)}"
+  }
+
+  access_level_names = merge(
+    { for k in keys(var.access_levels) : k => "accessPolicies/${var.access_policy_id}/accessLevels/${k}" },
+    { for a in flatten([for r in values(var.ingress_rules) : r.source_access_levels]) : a => a if startswith(a, "accessPolicies/") },
+  )
+
+  # What the control plane calls in the projects Databricks runs in. Without
+  # classic compute there are no VMs to manage, so the Compute API drops out.
+  control_plane_services = setsubtract([
+    "bigquery.googleapis.com",
+    "cloudkms.googleapis.com",
+    "cloudresourcemanager.googleapis.com",
+    "compute.googleapis.com",
+    "iam.googleapis.com",
+    "logging.googleapis.com",
+    "serviceusage.googleapis.com",
+    "storage.googleapis.com",
+  ], var.classic_compute.enabled ? [] : ["compute.googleapis.com"])
+
+  data_services = concat(["storage.googleapis.com"], var.bigquery_federation ? ["bigquery.googleapis.com"] : [])
+
+  configs = {
+    enforced = {
+      compute  = var.compute_project_numbers
+      data     = var.data_project_numbers
+      services = var.restricted_services
+      remove   = []
+    }
+    dry_run = {
+      compute  = concat(var.compute_project_numbers, var.staged.compute_project_numbers)
+      data     = concat(var.data_project_numbers, var.staged.data_project_numbers)
+      services = distinct(concat(var.restricted_services, var.staged.restricted_services))
+      remove   = var.staged.remove_rules
+    }
+  }
+
+  # Every rule has the same shape, whoever wrote it. The filters below drop
+  # rules that have no projects or no protected services to apply to.
+  databricks_ingress = {
+    for config, c in local.configs : config => {
+      "databricks-control-plane" = {
+        identities    = []
+        identity_type = "ANY_IDENTITY"
+        sources       = [for n in distinct(concat(local.control_plane_projects, local.unity_catalog_projects, local.creation_projects)) : { kind = "resource", name = "projects/${n}" }]
+        projects      = c.compute
+        services      = { for s in local.control_plane_services : s => ["*"] if contains(c.services, s) }
+      }
+      "databricks-control-plane-data" = {
+        identities    = []
+        identity_type = "ANY_IDENTITY"
+        sources       = [for n in distinct(concat(local.control_plane_projects, local.unity_catalog_projects)) : { kind = "resource", name = "projects/${n}" }]
+        projects      = c.data
+        services      = { for s in local.data_services : s => ["*"] if contains(c.services, s) }
+      }
+      "databricks-serverless-folder" = {
+        identities    = local.serverless_identities
+        identity_type = length(local.serverless_identities) == 0 ? "ANY_IDENTITY" : null
+        sources       = [for f in local.serverless_folders : { kind = "resource", name = "folders/${f}" }]
+        projects      = length(local.serverless_folders) == 0 ? [] : concat(c.compute, c.data)
+        services      = { for s in local.data_services : s => ["*"] if contains(c.services, s) }
+      }
+      "databricks-serverless-psc-endpoint" = {
+        identities    = local.serverless_identities
+        identity_type = length(local.serverless_identities) == 0 ? "ANY_IDENTITY" : null
+        sources       = [for e in local.serverless_psc_endpoints : { kind = "psc_endpoint", name = e }]
+        projects      = length(local.serverless_psc_endpoints) == 0 ? [] : concat(c.compute, c.data)
+        services      = { for s in local.data_services : s => ["*"] if contains(c.services, s) }
+      }
+      "databricks-audit-log-delivery" = {
+        identities    = ["serviceAccount:log-delivery@databricks-prod-master.iam.gserviceaccount.com"]
+        identity_type = null
+        sources       = [for n in local.audit_log_projects : { kind = "resource", name = "projects/${n}" }]
+        projects      = var.audit_log_delivery == null ? [] : var.audit_log_delivery.project_numbers
+        services      = { "storage.googleapis.com" = ["*"] }
+      }
+    }
+  }
+
+  custom_ingress = {
+    for config, c in local.configs : config => {
+      for title, r in var.ingress_rules : title => {
+        identities    = r.identities
+        identity_type = r.identity_type
+        sources = concat(
+          r.from_anywhere ? [{ kind = "access_level", name = "*" }] : [],
+          [for n in r.source_projects : { kind = "resource", name = "projects/${n}" }],
+          [for n in r.source_networks : { kind = "resource", name = "//compute.googleapis.com/${trimprefix(n, "//compute.googleapis.com/")}" }],
+          [for a in r.source_access_levels : { kind = "access_level", name = local.access_level_names[a] }],
+          [for e in r.source_psc_endpoints : { kind = "psc_endpoint", name = local.psc_names[e] }],
+        )
+        projects = length(r.project_numbers) > 0 ? r.project_numbers : concat(c.compute, c.data)
+        services = { for s, methods in r.services : s => methods if s == "*" || contains(c.services, s) }
+      }
+    }
+  }
+
+  ingress = {
+    for config, c in local.configs : config => {
+      for title, r in merge(local.databricks_ingress[config], local.custom_ingress[config]) : title => r
+      if length(r.projects) > 0 && length(r.services) > 0 && !contains(c.remove, title)
+    }
+  }
+
+  databricks_egress = {
+    for config, c in local.configs : config => {
+      "databricks-managed-resources" = {
+        identities    = []
+        identity_type = "ANY_IDENTITY"
+        projects      = length(c.compute) > 0 && var.classic_compute.enabled ? distinct(concat(local.asset_projects, local.control_plane_projects)) : []
+        services = { for s, methods in {
+          "storage.googleapis.com" = ["*"]
+          "compute.googleapis.com" = ["InstancesService.BulkInsert"]
+        } : s => methods if contains(c.services, s) }
+      }
+      "databricks-system-tables" = {
+        identities    = []
+        identity_type = "ANY_IDENTITY"
+        projects      = length(c.compute) > 0 && var.classic_compute.system_tables_egress ? local.system_tables_projects : []
+        services      = { "storage.googleapis.com" = ["*"] }
+      }
+    }
+  }
+
+  custom_egress = {
+    for config, c in local.configs : config => {
+      for title, r in var.egress_rules : title => {
+        identities    = r.identities
+        identity_type = r.identity_type
+        projects      = r.project_numbers
+        services      = { for s, methods in r.services : s => methods if s == "*" || contains(c.services, s) }
+      }
+    }
+  }
+
+  egress = {
+    for config, c in local.configs : config => {
+      for title, r in merge(local.databricks_egress[config], local.custom_egress[config]) : title => r
+      if length(r.projects) > 0 && length(r.services) > 0 && !contains(c.remove, title)
+    }
+  }
+
+  # A typo here would look like a clean dry run of a removal that never happened.
+  unknown_staged_rules = setsubtract(var.staged.remove_rules, concat(keys(local.ingress.enforced), keys(local.egress.enforced)))
+}

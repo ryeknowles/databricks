@@ -1,0 +1,74 @@
+# Copy this file to terraform.tfvars and replace every value.
+# The numbers here are placeholders. docs/plan.md explains how to find yours.
+
+# --- Where things are -------------------------------------------------------
+
+organization_id  = "100000000000"
+admin_project_id = "my-security-admin" # outside the perimeter
+access_policy_id = "123456789"         # null creates the organization's policy
+
+regions = ["us-central1"]
+
+# Project numbers, not IDs.
+compute_project_numbers = [
+  "111111111111", # VPC host project
+  "222222222222", # workspace project, which also holds the workspace bucket
+]
+
+data_project_numbers = [
+  "333333333333", # data lake buckets and BigQuery datasets
+]
+
+# The project with your Terraform state. Terraform refuses to put it in.
+excluded_project_numbers = ["999999999999"]
+
+# --- Dry run or enforced ----------------------------------------------------
+
+enforce = false # see docs/deploy.md before you change this
+
+# --- Databricks -------------------------------------------------------------
+
+classic_compute = {
+  enabled = true
+}
+
+# Set to null if you don't use serverless compute. Even then, read
+# "Serverless runs even if you only use classic" in docs/serverless.md.
+serverless = {
+  folder_scope = "all"
+  storage_credential_service_accounts = [
+    "db-uc-credential-example@uc-uscentral1.iam.gserviceaccount.com",
+  ]
+  workspace_service_accounts = [
+    "db-1234567890123456@prod-gcp-us-central1.iam.gserviceaccount.com",
+  ]
+}
+
+# --- Your people and pipelines ----------------------------------------------
+
+access_levels = {
+  office = {
+    title          = "Office and VPN egress"
+    ip_subnetworks = ["203.0.113.0/24"]
+  }
+}
+
+ingress_rules = {
+  "platform-admins-from-office" = {
+    identities           = ["group:platform-admins@example.com"]
+    source_access_levels = ["office"]
+    services             = { "*" = ["*"] }
+  }
+
+  # Hosted CI runners have no stable address, so this rule relies on the
+  # identity alone. If your runners have fixed addresses, use an access level.
+  "terraform-pipeline" = {
+    identities    = ["serviceAccount:terraform@my-cicd.iam.gserviceaccount.com"]
+    from_anywhere = true
+    services      = { "*" = ["*"] }
+  }
+}
+
+# --- Alerts -----------------------------------------------------------------
+
+alert_emails = ["cloud-security@example.com"]

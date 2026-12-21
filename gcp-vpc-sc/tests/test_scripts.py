@@ -1,0 +1,243 @@
+"""Tests for the scripts that don't need Terraform or a network."""
+
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import render_gcloud  # noqa: E402
+import summarize_violations  # noqa: E402
+import update_regions  # noqa: E402
+
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
+
+def denial(direction, principal, source="", target="projects/222222222222", service="storage.googleapis.com",
+           reason="NETWORK_NOT_IN_SAME_SERVICE_PERIMETER", dry_run=True, method="google.storage.objects.get"):
+    metadata = {
+        "@type": "type.googleapis.com/google.cloud.audit.VpcServiceControlAuditMetadata",
+        "violationReason": reason,
+        f"{direction}Violations": [{"source": source, "targetResource": target}],
+    }
+    if dry_run:
+        metadata["dryRun"] = True
+    return {
+        "timestamp": "2026-01-01T00:00:00Z",
+        "protoPayload": {
+            "authenticationInfo": {"principalEmail": principal},
+            "requestMetadata": {"callerIp": "203.0.113.9"},
+            "serviceName": service,
+            "methodName": method,
+            "metadata": metadata,
+        },
+    }
+
+
+def summarize(entries, *flags, encoding="utf-8"):
+    return subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "summarize_violations.py"), *flags],
+        input=json.dumps(entries).encode(encoding), capture_output=True,
+    )
+
+
+class SummarizeViolations(unittest.TestCase):
+    CASES = [
+        (denial("ingress", "db-uc-credential-x@uc-uscentral1.iam.gserviceaccount.com", "projects/900000000001"), "probably serverless compute"),
+        (denial("ingress", "db-1234567890123456@prod-gcp-us-east4.iam.gserviceaccount.com", "projects/121886670913"), "Check that regions lists"),
+        (denial("ingress", "log-delivery@databricks-prod-master.iam.gserviceaccount.com", "projects/68422481410"), "Set audit_log_delivery"),
+        (denial("ingress", "ana@example.com", reason="NO_MATCHING_ACCESS_LEVEL"), "matches no access level"),
+        (denial("egress", "svc@p.iam.gserviceaccount.com", "projects/222222222222", "projects/555555555555", "cloudkms.googleapis.com"), "add an egress_rules entry"),
+        (denial("egress", "svc@p.iam.gserviceaccount.com", "projects/222222222222", "projects/68598579867"), "system_tables_egress"),
+        (denial("egress", "svc@p.iam.gserviceaccount.com", reason="SERVICE_NOT_ALLOWED_FROM_VPC"), "vpc_accessible_services"),
+    ]
+
+    def test_advice_for_each_kind_of_denial(self):
+        for entry, expected in self.CASES:
+            with self.subTest(expected):
+                self.assertIn(expected, summarize([entry]).stdout.decode())
+
+    def test_groups_and_orders_by_count(self):
+        entries = [self.CASES[0][0]] * 3 + [self.CASES[3][0]]
+        text = summarize(entries).stdout.decode()
+        self.assertIn("2 groups of denials in 4 log entries", text)
+        self.assertLess(text.index("3x  dry run"), text.index("1x  dry run"))
+
+    def test_system_tables_account_isnt_a_storage_credential(self):
+        text = summarize([denial("ingress", "db-uc-storage-abc-def@uc-uscentral1.iam.gserviceaccount.com", "projects/900000000001")]).stdout.decode()
+        self.assertIn("(Databricks Unity Catalog service account)", text)
+        self.assertNotIn("(storage credential)", text)
+
+    def test_names_databricks_projects(self):
+        self.assertIn("Databricks control plane, us-east4", summarize([self.CASES[1][0]]).stdout.decode())
+
+    def test_gate(self):
+        self.assertEqual(summarize([], "--fail-if-any").returncode, 0)
+        self.assertEqual(summarize([self.CASES[0][0]], "--fail-if-any").returncode, 1)
+        self.assertEqual(summarize([self.CASES[0][0]]).returncode, 0)
+
+    def test_enforced_is_marked(self):
+        self.assertIn("ENFORCED", summarize([denial("ingress", "ana@example.com", dry_run=False)]).stdout.decode())
+
+    def test_files_saved_by_powershell(self):
+        for encoding in ("utf-16", "utf-8-sig"):
+            with self.subTest(encoding):
+                self.assertIn("1 group of denials in 1 log entry", summarize([self.CASES[0][0]], encoding=encoding).stdout.decode())
+
+
+class RenderGcloud(unittest.TestCase):
+    def rejected(self, flags):
+        with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit):
+            render_gcloud.parse_args(flags.split())
+        return error.getvalue()
+
+    def test_rejects_mistakes(self):
+        base = "--region us-central1 "
+        self.assertIn("not a project number", self.rejected(base + "--compute-project my-project"))
+        self.assertIn("at least one", self.rejected(base))
+        self.assertIn("either --serverless-identity", self.rejected(base + "--compute-project 1 --serverless-folder all"))
+        self.assertIn("each project once", self.rejected(base + "--compute-project 1 --data-project 1"))
+        self.assertIn("where serverless compute connects from", self.rejected(base + "--compute-project 1 --any-serverless-identity"))
+
+    def test_new_perimeter_skips_empty_files(self):
+        args = render_gcloud.parse_args("--region us-central1 --data-project 3 --no-classic --serverless-folder all --any-serverless-identity".split())
+        ingress, egress = render_gcloud.build(args)
+        self.assertEqual(egress, [])
+        text = render_gcloud.commands(args, Path("out"), ingress, egress)
+        self.assertNotIn("--perimeter-egress-policies", text)
+        self.assertIn("--clear-egress-policies", text)
+        self.assertIn("--perimeter-ingress-policies", text)
+
+    @unittest.skipUnless(yaml, "PyYAML isn't installed")
+    def test_yaml_reads_back_unchanged(self):
+        flags = ("--region us-central1 --compute-project 1 --data-project 3 --serverless-folder all --serverless-identity user:a@example.com "
+                 "--serverless-psc-endpoint projects/p/global/forwardingRules/r --audit-log-project 3")
+        for rules in render_gcloud.build(render_gcloud.parse_args(flags.split())):
+            self.assertEqual(yaml.safe_load("\n".join(render_gcloud.to_yaml(rules))), rules)
+
+
+class MergeWithExistingPerimeter(unittest.TestCase):
+    OWNER_RULE = {
+        "title": "security-scanner",
+        "ingressFrom": {"identities": ["serviceAccount:scanner@sec.iam.gserviceaccount.com"], "sources": [{"accessLevel": "*"}]},
+        "ingressTo": {"resources": ["*"], "roles": ["roles/storage.objectViewer"]},
+    }
+    FLAGS = "--region us-east4 --compute-project 1 --data-project 3 --serverless-folder all --serverless-identity serviceAccount:c@uc-useast4.iam.gserviceaccount.com"
+
+    def perimeter(self, explicit=True, services=("storage.googleapis.com",), resources=("projects/1", "projects/3"), extra=()):
+        config = {"resources": list(resources), "restrictedServices": list(services), "ingressPolicies": [self.OWNER_RULE, *extra]}
+        perimeter = {"name": "accessPolicies/42/servicePerimeters/shared", "etag": "abc", "status": {**config, "ingressPolicies": [self.OWNER_RULE]}}
+        if explicit:
+            perimeter.update(useExplicitDryRunSpec=True, spec=config)
+        return perimeter
+
+    def render(self, perimeter, flags=FLAGS):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "perimeter.json").write_text(json.dumps(perimeter), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, str(ROOT / "scripts" / "render_gcloud.py"), *flags.split(), "--merge-with", f"{folder}/perimeter.json", "--out", folder],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            files = {name: Path(folder, name).read_text(encoding="utf-8") for name in ("ingress.yaml", "egress.yaml", "before-ingress.yaml", "before-egress.yaml")}
+        return result.stdout, files
+
+    def test_keeps_the_owners_rules_first(self):
+        _, files = self.render(self.perimeter())
+        self.assertLess(files["ingress.yaml"].index("security-scanner"), files["ingress.yaml"].index("databricks-control-plane"))
+        self.assertIn("roles/storage.objectViewer", files["ingress.yaml"])
+
+    def test_replaces_a_rule_with_the_same_title(self):
+        stale = {"title": "databricks-serverless-folder", "ingressFrom": {"identityType": "ANY_IDENTITY", "sources": [{"resource": "projects/9"}]},
+                 "ingressTo": {"resources": ["*"], "operations": [{"serviceName": "*"}]}}
+        _, files = self.render(self.perimeter(extra=[stale]))
+        self.assertEqual(files["ingress.yaml"].count('"databricks-serverless-folder"'), 1)
+        self.assertNotIn("projects/9", files["ingress.yaml"])
+
+    def test_only_services_the_perimeter_protects(self):
+        _, files = self.render(self.perimeter())
+        self.assertNotIn("compute.googleapis.com", files["ingress.yaml"])
+        self.assertIn("compute.googleapis.com", self.render(self.perimeter(services=render_gcloud.SERVICES))[1]["ingress.yaml"])
+
+    def test_starts_from_the_enforced_rules_without_a_dry_run(self):
+        perimeter = self.perimeter(explicit=False)
+        perimeter["status"]["ingressPolicies"].append({**self.OWNER_RULE, "title": "only-enforced"})
+        out, files = self.render(perimeter)
+        self.assertIn("only-enforced", files["ingress.yaml"])
+        self.assertIn("no separate dry run yet", out)
+
+    def test_commands_and_warnings(self):
+        out, _ = self.render(self.perimeter(resources=["projects/1"], extra=[{**self.OWNER_RULE, "title": "databricks-old"}]))
+        self.assertIn("perimeters dry-run update shared", out)
+        self.assertIn("--policy=42", out)
+        self.assertIn("--etag=abc", out)
+        self.assertNotIn("dry-run create", out)
+        self.assertIn("Not listed in the perimeter's resources: projects/3", out)
+        self.assertIn("--add-resources=projects/3", out)
+        self.assertIn("Kept rules named databricks-old", out)
+
+    def test_empty_list_is_cleared_not_set(self):
+        # gcloud refuses an empty rule file.
+        out, files = self.render(self.perimeter(), self.FLAGS + " --no-classic")
+        self.assertEqual(files["egress.yaml"].strip(), "[]")
+        self.assertIn("--clear-egress-policies", out)
+        self.assertNotIn("--set-egress-policies=", out)
+
+    def test_undo_restores_the_exported_enforced_rules(self):
+        perimeter = self.perimeter()
+        perimeter["status"]["ingressPolicies"].append({**self.OWNER_RULE, "title": "only-enforced"})
+        out, _ = self.render(perimeter)
+        self.assertIn("perimeters update shared", out)
+        self.assertIn("before-ingress.yaml", out)
+
+    @unittest.skipUnless(yaml, "PyYAML isn't installed")
+    def test_merged_yaml_reads_back_unchanged(self):
+        perimeter = self.perimeter(extra=[{"title": "flags", "ingressFrom": {"identityType": "ANY_IDENTITY", "sources": []}, "ingressTo": {"resources": ["*"], "operations": [{"serviceName": "*"}], "x": {}}}])
+        _, files = self.render(perimeter)
+        rules = yaml.safe_load(files["ingress.yaml"])
+        self.assertEqual(rules[:2], perimeter["spec"]["ingressPolicies"])
+
+
+class RegionData(unittest.TestCase):
+    PAGE = """
+## <a id="gcp-serverless-folder-ids" />Serverless folder IDs
+
+| All regions | `1` |
+| `us-test1`  | `2` |
+
+## <a id="psc" />Project numbers
+
+* `us-test1`
+  * Control plane VPC host project #: `10` and `11`, `12`
+  * Control plane asset project #: `20`
+  * Control plane Unity Catalog project #: `30`
+  * Audit log delivery project #: `40`
+"""
+
+    def test_parses_the_page(self):
+        data = update_regions.parse(self.PAGE)
+        self.assertEqual(data["all_regions_serverless_folder"], "1")
+        self.assertEqual(data["regions"]["us-test1"]["control_plane_projects"], ["10", "11", "12"])
+        self.assertEqual(data["regions"]["us-test1"]["system_tables_projects"], [])
+        self.assertEqual(data["regions"]["us-test1"]["serverless_folder"], "2")
+
+    def test_fails_loudly_when_the_page_changes(self):
+        for broken in (self.PAGE.replace("asset project #", "assets"), self.PAGE.replace("All regions", "Global"), self.PAGE.replace('id="psc"', 'id="x"')):
+            with self.assertRaises(ValueError):
+                update_regions.parse(broken)
+
+    def test_committed_files_agree(self):
+        data = json.loads(update_regions.DATA.read_text(encoding="utf-8"))
+        self.assertEqual(update_regions.TABLE.read_text(encoding="utf-8"), update_regions.to_table(data))
+
+
+if __name__ == "__main__":
+    unittest.main()

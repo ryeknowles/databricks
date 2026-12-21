@@ -1,0 +1,76 @@
+# What was tested
+
+This says how far to trust each part. Where something is untested, your dry run is the test.
+
+## Tested live
+
+In an enforced perimeter around a us-central1 workspace on classic compute, between October and December 2026. That perimeter was built by hand-written Terraform with the same kinds of rule, before this module existed.
+
+| What | Result |
+|---|---|
+| Control plane, Unity Catalog and asset project rules | Clusters start, stop and restart; job clusters run |
+| Classic compute to data in the same perimeter | Managed tables and BigQuery reads and writes work with no extra rule |
+| System tables from classic compute | Work with no rule for the system tables project |
+| Cloud SQL federation from classic compute | Works. It isn't a Google API call |
+| Pipeline admitted by identity from any network | Terraform runs from hosted runners |
+| Administrators admitted by an access level | Work from the listed address, refused elsewhere |
+| Background maintenance without a serverless rule | Refused at the workspace bucket, as described in [Serverless compute](docs/serverless.md#serverless-runs-even-if-you-only-use-classic) |
+| Network Connectivity Center spoke across the perimeter | Refused until an egress rule for `NetworksService.Get` was added |
+| Egress to a project in another organization | Refused, with no entry in our logs |
+| Denials in a log bucket outside the perimeter, and the alert | Work |
+
+That perimeter used **one** control plane rule that covered every project, every API and the audit log delivery projects, as in Databricks' example.
+
+## Tested live with this module (2026-12-18)
+
+On 2026-12-18, the template and module were applied to a test organization. The workspace and data projects sat in an Assured Workloads folder with the free US Data Boundary. Classic compute ran in a new us-east4 workspace. Serverless compute ran in that workspace and in existing us-east4 and us-central1 workspaces. Two more perimeters were created with `gcloud`: one for the `gcloud` path, and one that stood in for a perimeter another team owns.
+
+| What | Result |
+|---|---|
+| Template applied in dry run, then enforced, then rolled back with `enforce = false` | As planned. After the rollback the enforced configuration was empty and the dry run kept every rule. The alert policy needed a second apply, because the new metric wasn't usable yet |
+| A classic workspace created in a project already in the dry-run perimeter, inside the Assured Workloads folder | Created. The projects allowed Databricks' customer ID for domain restricted sharing |
+| Classic cluster started from terminated, enforced | Running in about 6 minutes |
+| Classic compute reading and writing tables in another project of the same perimeter, enforced | Works with no extra rule |
+| Classic compute listing a public bucket in another organization, enforced | Refused, and the denial was logged |
+| Serverless compute with no serverless rule, enforced | Refused at once: storage credentials from the region's serverless projects, and the workspace service account at its workspace bucket |
+| Serverless with `folder_scope = "all"` and named storage credentials and workspace service account, enforced | Reads from us-central1 and us-east4 serverless SQL warehouses work, within 2 minutes of the change |
+| Serverless with `folder_scope = "regional"`, enforced | Reads from us-central1 and us-east4 serverless SQL warehouses work, with no denials over 10 minutes |
+| **The dry run and serverless compute** | **Not logged.** No dry-run entries for requests from serverless SQL warehouses, in three setups: only a dry run; enforced with the folder rule staged out; another team's enforced perimeter whose dry run had no serverless rule. The same requests were refused once enforced. An earlier test, in November 2026, did log them. See [Test serverless rules enforced](docs/serverless.md#test-serverless-rules-enforced) |
+| The dry run and classic compute | Logged an egress to another organization, and a group of log writes by the VMs during the workspace's first cluster start (`NO_MATCHING_ACCESS_LEVEL`, address `private`). None occurred when the cluster restarted under enforcement |
+| A caller from outside with no rule, enforced | Refused 16 seconds after the Terraform apply (an identity without IAM access), and 2 to 4 minutes after `dry-run enforce` on a `gcloud` perimeter (the project's owner) |
+| A laptop on a VPN that runs on Google Cloud | The denial log showed the VPN service's Google Cloud project as the source, as well as a public address. Google redacted the caller's email |
+| Deploy with `gcloud`: rendered create and update, `dry-run enforce`, then `--clear-resources` and the restore | As documented. After `dry-run enforce`, the perimeter had no separate dry run |
+| `render_gcloud.py --merge-with` on another team's perimeter | Kept the owner's rules, refused a stale etag, enforced, and the printed undo restored the owner's rules. The etag belongs to the whole access policy |
+| Terraform `existing_perimeter` on that perimeter | Added and removed only its own rules. The perimeter needed its own dry run first |
+
+## Not tested live
+
+| What | Based on |
+|---|---|
+| Splitting the control plane rule into compute and data, with only Cloud Storage and BigQuery for data | Our narrowing of [Databricks' example](https://docs.databricks.com/gcp/en/security/network/classic/private-service-connect#configure-vpc-service-controls-optional). [How to widen it](docs/classic.md#if-you-need-to-widen-it) |
+| A separate rule for audit log delivery, limited to its service account | Our narrowing. The account is from [Databricks' setup guide](https://docs.databricks.com/gcp/en/admin/account-settings/audit-log-delivery) |
+| Dropping Compute Engine for serverless-only workspaces | Our narrowing |
+| Dedicated endpoints for serverless | [Databricks' documentation](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/pl-google-apis) and the Terraform provider's |
+| Regions other than us-central1 and us-east4 | Databricks' list of project numbers |
+| Customer-managed keys in another project | Google's rules. A rule like this was in place in the live perimeter, but we didn't confirm which identities use it |
+| Two perimeters, Cloud Fetch, audit log delivery, sharing | Documentation |
+| `classic_compute.workspace_creation` | Documentation. The test above created a workspace with the us-central1 projects already admitted |
+| Regional serverless folders in regions other than us-central1 and us-east4 | Databricks' [folder table](https://docs.databricks.com/gcp/en/resources/ip-domain-region) |
+| Premium Assured Workloads data boundaries, such as IL4 or FedRAMP High | Google's documentation |
+| VPC accessible services with Databricks | Google's documentation |
+
+If you test one of these, please open an issue with what you saw. Remove project numbers, emails and workspace IDs first.
+
+## Automated checks
+
+`scripts/check.sh` runs on every push. It uses no credentials and creates nothing.
+
+- The module's rules for each setting, and the mistakes it must reject.
+- With nothing staged, the enforced configuration equals the dry run.
+- The template plans with the example values and with each use-case file.
+- The `gcloud` renderer and the Terraform module produce the same rules.
+- Merged into an existing perimeter, the renderer keeps the owner's rules and replaces only its own.
+- The denial summary names the right cause for each kind of denial.
+- Links between the documents work.
+
+Every Monday, a workflow compares the project numbers and folder IDs with Databricks' page.

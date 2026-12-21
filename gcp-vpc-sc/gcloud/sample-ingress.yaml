@@ -1,0 +1,84 @@
+- title: "databricks-audit-log-delivery"
+  ingressFrom:
+    identities:
+    - "serviceAccount:log-delivery@databricks-prod-master.iam.gserviceaccount.com"
+    sources:
+    - resource: "projects/68422481410"
+    - resource: "projects/85638097580"
+    - resource: "projects/682883591785"
+    - resource: "projects/889794603906"
+  ingressTo:
+    resources:
+    - "projects/333333333333"
+    operations:
+    - serviceName: "storage.googleapis.com"
+      methodSelectors:
+      - method: "*"
+- title: "databricks-control-plane"
+  ingressFrom:
+    identityType: "ANY_IDENTITY"
+    sources:
+    - resource: "projects/68422481410"
+    - resource: "projects/85638097580"
+    - resource: "projects/52212564371"
+    - resource: "projects/683414710976"
+  ingressTo:
+    resources:
+    - "projects/111111111111"
+    - "projects/222222222222"
+    operations:
+    - serviceName: "bigquery.googleapis.com"
+      methodSelectors:
+      - method: "*"
+    - serviceName: "cloudkms.googleapis.com"
+      methodSelectors:
+      - method: "*"
+    - serviceName: "cloudresourcemanager.googleapis.com"
+      methodSelectors:
+      - method: "*"
+    - serviceName: "compute.googleapis.com"
+      methodSelectors:
+      - method: "*"
+    - serviceName: "iam.googleapis.com"
+      methodSelectors:
+      - method: "*"
+    - serviceName: "logging.googleapis.com"
+      methodSelectors:
+      - method: "*"
+    - serviceName: "serviceusage.googleapis.com"
+      methodSelectors:
+      - method: "*"
+    - serviceName: "storage.googleapis.com"
+      methodSelectors:
+      - method: "*"
+- title: "databricks-control-plane-data"
+  ingressFrom:
+    identityType: "ANY_IDENTITY"
+    sources:
+    - resource: "projects/68422481410"
+    - resource: "projects/85638097580"
+    - resource: "projects/52212564371"
+    - resource: "projects/683414710976"
+  ingressTo:
+    resources:
+    - "projects/333333333333"
+    operations:
+    - serviceName: "storage.googleapis.com"
+      methodSelectors:
+      - method: "*"
+- title: "databricks-serverless-folder"
+  ingressFrom:
+    identities:
+    - "serviceAccount:db-uc-credential-example@uc-uscentral1.iam.gserviceaccount.com"
+    - "serviceAccount:db-1234567890123456@prod-gcp-us-central1.iam.gserviceaccount.com"
+    sources:
+    - resource: "folders/507406462483"
+  ingressTo:
+    resources:
+    - "projects/111111111111"
+    - "projects/222222222222"
+    - "projects/333333333333"
+    operations:
+    - serviceName: "storage.googleapis.com"
+      methodSelectors:
+      - method: "*"
