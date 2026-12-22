@@ -38,7 +38,7 @@ import textwrap
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from repo_data import CATALOG, decode  # noqa: E402
+from repo_data import CATALOG, decode, printable, tolerant_output  # noqa: E402
 
 CREATION_REGION = CATALOG["workspace_creation_region"]
 
@@ -436,9 +436,22 @@ def annotated_yaml(rules, args, titles=None):
 
 
 def uncomment(text):
-    """What a reader gets by switching on every entry: '# ' removed from commented lines, '## ' notes kept."""
-    lines = [re.sub(r"^(\s*)# (?!#)", r"\1", line) if not re.match(r"^\s*##", line) else line for line in text.splitlines()]
-    if any(re.match(r"^\s*# (?!#)", line) for line in text.splitlines()):
+    """What a reader gets by switching on every entry: '# ' removed from commented entries, '## ' notes kept.
+    An entry is a list item right under a '## ' note, as --annotate writes them, so a comment
+    that someone adds beside their own rules stays a comment."""
+    lines, after_note, column, switched = [], False, None, False
+    for line in text.splitlines():
+        note = re.match(r"^\s*##", line)
+        commented = re.match(r"^(\s*)# (- |  )", line)
+        if commented and after_note and commented.group(2) == "- ":
+            column = commented.group(1)
+        elif not commented or commented.group(1) != column:
+            column = None  # the entry's lines all have their # in the same column
+        if column is not None:
+            line, switched = column + line[len(column) + 2:], True
+        after_note = bool(note)
+        lines.append(line)
+    if switched:
         lines = [line for line in lines if line.strip() != "[]"]
     return "\n".join(lines) + "\n"
 
@@ -568,6 +581,38 @@ def restore_flags(enforced):
     return flags
 
 
+def vpc_text(config):
+    limit = config.get("vpcAccessibleServices") or {}
+    if not limit.get("enableRestriction"):
+        return "no limit"
+    return ", ".join(limit.get("allowedServices") or []) or "no API at all"
+
+
+def enforce_changes(enforced, config, ingress, egress):
+    """What dry-run enforce would change in the enforced configuration, a line for each kind of
+    change. What the perimeter would lose comes first."""
+    lost, gained = [], []
+
+    def compare(before, after, losing, gaining):
+        if gone := [v for v in before if v not in after]:
+            lost.append(f"{losing}: {', '.join(gone)}")
+        if new := [v for v in after if v not in before]:
+            gained.append(f"{gaining}: {', '.join(new)}")
+
+    compare(enforced.get("resources") or [], config.get("resources") or [], "take out of the perimeter", "put into the perimeter")
+    compare(enforced.get("restrictedServices") or [], config.get("restrictedServices") or [], "stop protecting", "start protecting")
+    if vpc_text(enforced) != vpc_text(config):
+        lost.append(f"change VPC accessible services from {vpc_text(enforced)} to {vpc_text(config)}")
+    compare(enforced.get("accessLevels") or [], config.get("accessLevels") or [], "remove access levels", "add access levels")
+    for direction, before, after in (("ingress", enforced.get("ingressPolicies") or [], ingress), ("egress", enforced.get("egressPolicies") or [], egress)):
+        gone = unique(r.get("title") or "(no title)" for r in before if r not in after)
+        new = unique(r.get("title") or "(no title)" for r in after if r not in before)
+        if changed := [t for t in gone if t in new and t != "(no title)"]:
+            lost.append(f"change {direction} rules: {', '.join(changed)}")
+        compare([t for t in gone if t not in changed], [t for t in new if t not in changed], f"remove {direction} rules", f"add {direction} rules")
+    return [printable(line) for line in lost + gained]
+
+
 def merge_commands(perimeter, has_dry_run, out, ingress, egress, config=None):
     _, policy, _, name = perimeter["name"].split("/")
     enforced = perimeter.get("status") or {}
@@ -586,6 +631,8 @@ def merge_commands(perimeter, has_dry_run, out, ingress, egress, config=None):
                      "describes projects; if it refuses these, leave out --set-resources and put the projects\n"
                      "back with --add-resources and --remove-resources.")
     etag_note = ("\n   The etag makes the update fail if anything in the access policy changed after\n   your export, in any perimeter. If it fails, export again and rerun this script." if perimeter.get("etag") else "")
+    changes = "\n".join(textwrap.fill(line, width=88, initial_indent="   - ", subsequent_indent="     ", break_long_words=False, break_on_hyphens=False)
+                        for line in enforce_changes(enforced, config, ingress, egress)) or "   - change nothing"
     start = ("" if has_dry_run else
              "The perimeter has no separate dry run yet, so gcloud creates one from its\n   enforced configuration plus these files. ")
     return f"""
@@ -605,7 +652,12 @@ gcloud access-context-manager perimeters dry-run update {name} \\
 2. Once the dry-run log is clean, check everything that enforcing would change,
    then enforce. Enforcing copies the whole dry-run configuration, including
    anything else that's staged in it, and undoes changes made to the enforced
-   configuration since the dry run was created:
+   configuration since the dry run was created. With these files and the export
+   you gave, it would:
+
+{changes}
+
+   The export can be out of date by then, so read the live difference first:
 
 gcloud access-context-manager perimeters dry-run describe {name} --policy={policy}
 gcloud access-context-manager perimeters dry-run enforce {name} --policy={policy}
@@ -724,6 +776,7 @@ For a new perimeter that restricts only the services you named, the commands fol
 
 def main():
     args = parse_args()
+    tolerant_output()
     restricted = set(SERVICES)
     if args.merge_with:
         perimeter = read_json(args.merge_with)

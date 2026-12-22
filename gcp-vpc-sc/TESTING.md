@@ -56,7 +56,7 @@ On 2026-12-18, the template and module were applied to a test organization. The 
 | Two perimeters, Cloud Fetch, audit log delivery, sharing | Documentation |
 | Rolling back a perimeter whose rules name a deleted account | [Google's documentation](https://docs.cloud.google.com/vpc-service-controls/docs/supported-identities). The API call has the update mask that `gcloud --clear-resources` sends. The live API accepted a read with the same address and Preview parameter |
 | Projects that are in a perimeter through a folder | Google's documentation |
-| The email for perimeter changes | An earlier form of the filter (`operation.first=true OR NOT operation.last=true`) was checked against a real organization's log: it matched all 108 changes and failed attempts of two months, once each. In that log each change wrote one entry marked first and last, and each failed attempt one with no operation, so the current form (`operation.first=true OR NOT operation.id:*`) matches the same entries. The alert has the same parts as the denial alert, which was tested |
+| The email for perimeter changes | The filter was checked against a real organization's log: it matched all 108 changes and failed attempts of two months, once each. In that log each change wrote one entry marked first and last, and each failed attempt one with no operation. The alert has the same parts as the denial alert, which was tested |
 | `classic_compute.workspace_creation` | Documentation. The test above created a workspace with the us-central1 projects already admitted |
 | Regional serverless folders in regions other than us-central1 and us-east4 | Databricks' [folder table](https://docs.databricks.com/gcp/en/resources/ip-domain-region) |
 | Premium Assured Workloads data boundaries, such as IL4 or FedRAMP High | Google's documentation |
@@ -69,7 +69,7 @@ If you test one of these, please open an issue with what you saw. Remove project
 
 ## Automated checks
 
-`scripts/check.sh` runs when a push to `main` or a pull request changes this folder or its workflow, once with the newest Google provider and once with the oldest the modules allow. It uses no credentials and creates nothing.
+`scripts/check.sh` runs when a push to `main` or a pull request changes this folder or its workflow, once with the newest Google provider and once with the oldest the modules allow. The script tests also run on Windows, with the Google Cloud SDK. None of this uses credentials or creates anything.
 
 - The module's rules for each setting, and the mistakes it must reject.
 - The alerts collect and count the right log entries, for an organization and for a folder, and don't count the changes of `ignored_principals`, which still reach the log bucket.
@@ -77,9 +77,10 @@ If you test one of these, please open an issue with what you saw. Remove project
 - With nothing staged, the enforced configuration equals the dry run. A rule for a project that's only staged stays in the dry run.
 - The template plans with the example values and with each use-case file.
 - The `gcloud` renderer and the Terraform module produce the same rules.
-- Merged into an existing perimeter, the renderer keeps the owner's rules and replaces only its own.
+- Merged into an existing perimeter, the renderer keeps the owner's rules and replaces only its own, and lists what enforcing would change.
 - Annotated files hold the same rules as plain ones once the comments are out, every Databricks number in them has a comment, and switching every entry on gives the full set of rules.
 - If the Google Cloud SDK is installed, gcloud's own parser reads the annotated files for four kinds of setup, as written and with every entry switched on, with no fields the API doesn't define. A Python module placed next to the files, such as a `json.py`, isn't loaded by the parser. Without the SDK this check is skipped on your machine; in CI a skipped check fails the run (`VPC_SC_STRICT_TESTS=1`), and so does a skipped PyYAML check.
+- The rule checker refuses a rule open to everyone unless it's accepted by title, finds project numbers however they're quoted, and leaves a reader's own comments alone.
 - The files in `gcloud/` match what the renderer writes for the commands in its README.
 - The denial summary names the right cause for each kind of denial, keeps perimeters apart, and rejects an empty export.
 - Links between the documents work.

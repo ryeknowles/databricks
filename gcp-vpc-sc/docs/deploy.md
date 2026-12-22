@@ -291,7 +291,11 @@ All checks passed.
 
 Each `FAIL` line says what to fix; fix them and run it again. It exits 1 if any check failed.
 
-It reads each file with gcloud's own parser, as written and with every entry switched on. That runs offline, with no sign-in. It fails on fields the API doesn't define: gcloud refuses one at the top of a rule, but accepts one inside it, such as a misspelled `methodSelectors`. It also fails on a placeholder that `--annotate` writes or these docs use, such as `AUDIT_LOG_BUCKET_PROJECT_NUMBER` or `CREDENTIAL`, left in a line that isn't commented out; your own placeholders aren't checked. It lists project numbers that aren't Databricks', for you to confirm they're yours. `--live` also compares the project numbers and folder IDs with Databricks' page. It needs the Google Cloud SDK; `--no-gcloud` skips the parser.
+It reads each file with gcloud's own parser, as written and with every entry switched on. That runs offline, with no sign-in. It fails on fields the API doesn't define: gcloud refuses one at the top of a rule, but accepts one inside it, such as a misspelled `methodSelectors`. It also fails on a placeholder that `--annotate` writes or these docs use, such as `AUDIT_LOG_BUCKET_PROJECT_NUMBER` or `CREDENTIAL`, left in a line that isn't commented out; your own placeholders aren't checked. It lists project numbers that aren't Databricks', for you to confirm they're yours. Your own `# ` comments are fine: only list items right under a `## ` note count as entries to switch on.
+
+It also fails on a rule that's open in a way the Terraform module refuses: ingress for any identity from anywhere, or egress to every project. If the perimeter's owner already has such a rule and means it, accept it by title with `--allow-open TITLE`. Other rules can still be too broad, so read each one: a rule that admits named accounts from anywhere passes.
+
+`--live` also compares the project numbers and folder IDs with Databricks' page. It needs the Google Cloud SDK; `--no-gcloud` skips the parser, and with it the checks for unknown fields and open rules.
 
 ### Annotated files
 

@@ -306,6 +306,41 @@ class MergeWithExistingPerimeter(unittest.TestCase):
         perimeter["status"]["resources"].append("folders/7")
         self.assertIn("The enforced configuration also holds folders/7", self.render(perimeter)[0])
 
+    def changes(self, perimeter, flags=FLAGS):
+        out = self.render(perimeter, flags)[0]
+        return " ".join(out.split("you gave, it would:")[1].split("The export can be")[0].split())
+
+    def test_lists_what_enforcing_would_change(self):
+        rule = {**self.OWNER_RULE, "title": "backup"}
+        perimeter = self.perimeter(resources=["projects/1", "projects/3"], services=["bigquery.googleapis.com", "storage.googleapis.com"],
+                                   extra=[{**rule, "ingressTo": {"resources": ["projects/1"]}}])
+        perimeter["status"].update(resources=["projects/1", "projects/7", "folders/9"], restrictedServices=["storage.googleapis.com", "compute.googleapis.com"],
+                                   accessLevels=["accessPolicies/42/accessLevels/office"], vpcAccessibleServices={"enableRestriction": True, "allowedServices": ["RESTRICTED-SERVICES"]},
+                                   ingressPolicies=[self.OWNER_RULE, rule, {**rule, "title": "old\x1b[2J"}])
+        changes = self.changes(perimeter)
+        for line in ("- take out of the perimeter: projects/7, folders/9 -", "- put into the perimeter: projects/3 -", "- stop protecting: compute.googleapis.com -",
+                     "- start protecting: bigquery.googleapis.com -", "- change VPC accessible services from RESTRICTED-SERVICES to no limit -",
+                     "- remove access levels: accessPolicies/42/accessLevels/office -", "- change ingress rules: backup -", "- remove ingress rules: old\\x1b[2J -",
+                     "- add ingress rules: databricks-control-plane, databricks-control-plane-data, databricks-serverless-folder -"):
+            self.assertIn(line, changes)
+        self.assertLess(changes.index("remove ingress rules"), changes.index("put into the perimeter"), "losses come first")
+        self.assertNotIn("security-scanner", changes)
+
+    def test_nothing_to_enforce_is_said(self):
+        perimeter = self.perimeter()
+        _, files = self.render(perimeter)
+        needs(yaml, "PyYAML isn't installed")
+        for config in ("status", "spec"):
+            perimeter[config].update(ingressPolicies=yaml.safe_load(files["ingress.yaml"]), egressPolicies=yaml.safe_load(files["egress.yaml"]))
+        self.assertEqual(self.changes(perimeter), "- change nothing")
+
+    def test_output_that_cant_hold_a_title(self):
+        # Windows output sent to a file or a pipe often can't hold every character.
+        perimeter = self.perimeter()
+        perimeter["status"]["ingressPolicies"] = [{**self.OWNER_RULE, "title": "finance \u2192 partner"}]
+        with mock.patch.dict(os.environ, {"PYTHONIOENCODING": "cp1252"}):
+            self.assertIn("finance \\u2192 partner", self.changes(perimeter))
+
     def test_storage_advice_fits_the_merge_path(self):
         out, _ = self.render(self.perimeter(services=("bigquery.googleapis.com",)))
         self.assertIn("doesn't protect storage.googleapis.com", out)
@@ -639,6 +674,27 @@ class CheckRules(unittest.TestCase):
         text = "## note\n- a: 1\n## when to switch on\n# - b: 2\n#   c: 3  # inline\n"
         self.assertEqual(render_gcloud.uncomment(text), "## note\n- a: 1\n## when to switch on\n- b: 2\n  c: 3  # inline\n")
 
+    def test_uncomment_leaves_a_readers_own_comments(self):
+        entry = "## when to switch on\n    # - b: 2\n    #   c: 3\n"
+        for own in ("# Our admins: from the office\n- a: 1\n", "# - title: \"retired\"\n- a: 1\n", "## note\n# Our admins: from the office\n- a: 1\n"):
+            with self.subTest(own):
+                self.assertEqual(render_gcloud.uncomment(own), own)
+                self.assertEqual(render_gcloud.uncomment(entry + own), "## when to switch on\n    - b: 2\n      c: 3\n" + own)
+
+    def test_finds_numbers_however_they_are_quoted(self):
+        ours, other = check_rules.check_numbers("- resource: projects/570609266169\n- projects/111\n- 'projects/222'\n- \"projects/333\"  # was projects/444\n"
+                                                "# projects/555\n- //compute.googleapis.com/projects/666/global/networks/n\n")
+        self.assertEqual(ours, ["projects/570609266169"])
+        self.assertEqual(other, ["projects/111", "projects/222", "projects/333"])
+
+    def test_without_gcloud_it_says_what_it_skipped(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "egress.yaml").write_text("[]\n", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(check_rules.main([str(Path(folder, "*.yaml")), "--no-gcloud"]), 0)
+        self.assertIn("rules open to everyone", out.getvalue())
+        self.assertNotIn("All checks passed", out.getvalue())
+
     def test_lists_numbers_that_arent_databricks(self):
         ours, other = check_rules.check_numbers('- resource: "projects/570609266169"\n- "projects/111"\n- resource: "folders/507406462483"')
         self.assertEqual(ours, ["folders/507406462483", "projects/570609266169"])
@@ -722,6 +778,34 @@ class CheckRulesWithGcloud(unittest.TestCase):
             code, out = self.check([Path("ingress.yaml")])
             self.assertEqual(code, 0, out)
             self.assertFalse(marker.exists(), "the planted json.py ran")
+
+    def rules(self, direction, identity, sources=(), resources=("projects/1",)):
+        origin = {**identity, **({"sources": list(sources)} if sources else {})}
+        return [{"title": "partner access", f"{direction}From": origin,
+                 f"{direction}To": {"resources": list(resources), "operations": [{"serviceName": "storage.googleapis.com", "methodSelectors": [{"method": "*"}]}]}}]
+
+    def test_rules_open_to_everyone_fail_unless_accepted(self):
+        anywhere, office = [{"accessLevel": "*"}], [{"accessLevel": "accessPolicies/1/accessLevels/office"}]
+        anyone, named = {"identityType": "ANY_IDENTITY"}, {"identities": ["user:ana@example.com"]}
+        for direction, rules, problem in (
+            ("ingress", self.rules("ingress", anyone, anywhere), "admits any identity from anywhere"),
+            ("ingress", self.rules("ingress", {"identityType": "ANY_USER_ACCOUNT"}, office + anywhere), "admits any user account from anywhere"),
+            ("egress", self.rules("egress", named, resources=["*"]), "lets requests out to every project"),
+            ("ingress", self.rules("ingress", named, anywhere), None),
+            ("ingress", self.rules("ingress", anyone, office, ["*"]), None),
+            ("egress", self.rules("egress", anyone), None),
+        ):
+            with tempfile.TemporaryDirectory() as folder, self.subTest(problem=problem, rules=rules):
+                path = Path(folder, f"{direction}.yaml")
+                path.write_text("# Agreed with: the partner team\n" + "\n".join(render_gcloud.to_yaml(rules)) + "\n", encoding="utf-8")
+                code, out = self.check([path])
+                self.assertEqual(code, 1 if problem else 0, out)
+                if problem:
+                    self.assertEqual(out.count(problem), 1, out)
+                    self.assertIn("--allow-open 'partner access'", out)
+                    code, out = self.check([path, "--allow-open", "partner access"])
+                    self.assertEqual(code, 0, out)
+                    self.assertIn(f"{problem}, accepted", out)
 
     def test_unknown_fields_fail(self):
         rule = render_gcloud.build(render_gcloud.parse_args("--region us-central1 --compute-project 1".split()))[0][0]

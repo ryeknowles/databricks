@@ -363,6 +363,22 @@ run "vpc_accessible_services_can_be_tried_in_the_dry_run" {
   }
 }
 
+run "rejects_an_empty_vpc_accessible_services_list" {
+  command         = plan
+  expect_failures = [var.vpc_accessible_services]
+  variables {
+    vpc_accessible_services = []
+  }
+}
+
+run "rejects_an_empty_staged_vpc_accessible_services_list" {
+  command         = plan
+  expect_failures = [var.staged]
+  variables {
+    staged = { vpc_accessible_services = [] }
+  }
+}
+
 run "default_services_when_unset" {
   command = plan
 

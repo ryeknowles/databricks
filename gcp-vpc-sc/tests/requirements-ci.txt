@@ -1,3 +1,5 @@
-# What CI installs, pinned by hash (Linux, Python 3.12):
+# What CI installs, pinned by hash (Python 3.12, on Linux and on Windows):
 #   pip install --require-hashes -r gcp-vpc-sc/tests/requirements-ci.txt
-pyyaml==6.0.5 --hash=sha256:16aa9de7f6e3f71936a4bd131b00fe968a35c5964ae7a2af6395c69686860426
+pyyaml==6.0.5 \
+    --hash=sha256:16aa9de7f6e3f71936a4bd131b00fe968a35c5964ae7a2af6395c69686860426 \
+    --hash=sha256:f570b8a68c24563f835c398a63114daabc93edac6d96500018bf944ebe6b3e17

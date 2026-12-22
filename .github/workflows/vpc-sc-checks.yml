@@ -21,6 +21,8 @@ jobs:
         provider: [newest, oldest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
         with:
           terraform_version: "~> 1.9"
@@ -28,7 +30,7 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: "3.12"
-      - run: pip install pyyaml==6.0.5
+      - run: pip install --require-hashes -r gcp-vpc-sc/tests/requirements-ci.txt
       # init picks the newest version the modules allow. This tests the other end.
       - name: Pin the oldest Google provider
         if: matrix.provider == 'oldest'
@@ -36,3 +38,22 @@ jobs:
           files=$(grep -rl --include='*.tf' 'version = ">= 7.41, < 9.0"' gcp-vpc-sc)
           sed -i 's/version = ">= 7.41, < 9.0"/version = "7.41.0"/' $files
       - run: bash gcp-vpc-sc/scripts/check.sh
+
+  # The scripts run gcloud, which behaves differently on Windows.
+  windows:
+    name: scripts on Windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      VPC_SC_STRICT_TESTS: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      # GitHub's Windows machines don't have the Google Cloud SDK. No sign-in is needed.
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - run: pip install --require-hashes -r gcp-vpc-sc/tests/requirements-ci.txt
+      - run: python -I gcp-vpc-sc/tests/test_scripts.py

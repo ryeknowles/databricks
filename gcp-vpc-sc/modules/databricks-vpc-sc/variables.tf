@@ -424,10 +424,15 @@ variable "vpc_accessible_services" {
   description = "Limit which Google APIs VMs in the perimeter's VPCs can call. Null leaves them unlimited. [\"RESTRICTED-SERVICES\"] limits them to the services the perimeter protects."
   type        = list(string)
   default     = null
+
+  validation {
+    condition     = var.vpc_accessible_services == null || length(coalesce(var.vpc_accessible_services, [])) > 0
+    error_message = "An empty vpc_accessible_services list cuts every VM in the perimeter's VPCs off from all Google APIs. Use null for no limit, or name the APIs."
+  }
 }
 
 variable "staged" {
-  description = "Tightening to test in dry run while the current rules stay enforced: projects and services to add, rule titles to remove, and a vpc_accessible_services list for the dry run only (null, not [], to leave it out: [] allows no API). Once the dry-run log is clean, make each change in its own variable and empty this one."
+  description = "Tightening to test in dry run while the current rules stay enforced: projects and services to add, rule titles to remove, and a vpc_accessible_services list for the dry run only (null leaves it out). Once the dry-run log is clean, make each change in its own variable and empty this one."
   type = object({
     compute_project_numbers = optional(list(string), [])
     data_project_numbers    = optional(list(string), [])
@@ -436,6 +441,11 @@ variable "staged" {
     vpc_accessible_services = optional(list(string))
   })
   default = {}
+
+  validation {
+    condition     = var.staged.vpc_accessible_services == null || length(coalesce(var.staged.vpc_accessible_services, [])) > 0
+    error_message = "An empty staged.vpc_accessible_services list allows no Google API at all. Leave it out, or name the APIs."
+  }
 
   validation {
     condition     = length(setintersection(var.staged.compute_project_numbers, var.staged.data_project_numbers)) == 0

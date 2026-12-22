@@ -13,23 +13,28 @@ For each file:
 2. The same, with every entry that render_gcloud.py --annotate wrote commented out
    switched on, so that switching entries on later gives a file gcloud reads. A file
    with no active rule needs its [] line deleted too, as its note says.
-3. Its project numbers and folder IDs are compared with regions.json, Databricks'
+3. No rule is open in a way the Terraform module refuses: ingress for any identity from
+   anywhere, or egress to every project. --allow-open TITLE accepts one, such as a rule
+   that the perimeter's owner already has.
+4. Its project numbers and folder IDs are compared with regions.json, Databricks'
    published numbers. Any that aren't there are listed for you to check: they should
    be yours.
-4. No placeholder that --annotate writes or the docs use, such as
+5. No placeholder that --annotate writes or the docs use, such as
    AUDIT_LOG_BUCKET_PROJECT_NUMBER or CREDENTIAL, is left in a line that isn't commented
    out. Your own placeholders aren't checked.
 
 --live also compares regions.json with Databricks' page, as update_regions.py --check does.
 
 Needs the Google Cloud SDK (gcloud). It runs gcloud's parser offline, with gcloud's own
-Python, so no sign-in is needed. --no-gcloud skips steps 1 and 2.
+Python, so no sign-in is needed. --no-gcloud skips steps 1 to 3.
 """
 
 import argparse
+import glob
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -38,10 +43,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import render_gcloud  # noqa: E402
+from repo_data import printable, tolerant_output  # noqa: E402
 
 # Runs inside gcloud's Python. Parses each file with the functions gcloud uses for
 # --set-ingress-policies and --set-egress-policies, then walks every message for
-# fields the API doesn't define.
+# fields the API doesn't define, and looks for rules open to everyone.
 PARSER = r"""
 import json, sys
 sys.path[:0] = json.loads(sys.argv[1])
@@ -57,12 +63,23 @@ def unknown(message, path):
                 found += unknown(item, f"{path}.{field.name}" + (f"[{i}]" if field.repeated else ""))
     return found
 
+ANYONE = {"ANY_IDENTITY": "any identity", "ANY_USER_ACCOUNT": "any user account", "ANY_SERVICE_ACCOUNT": "any service account"}
+
+def too_open(policy, direction):
+    if direction == "ingress":
+        who = policy.ingressFrom and ANYONE.get(str(policy.ingressFrom.identityType))
+        if who and any(s.accessLevel == "*" for s in policy.ingressFrom.sources):
+            return f"admits {who} from anywhere"
+    elif policy.egressTo and "*" in policy.egressTo.resources:
+        return "lets requests out to every project"
+
 results = []
 for direction, path in json.loads(sys.argv[2]):
     parse = (perimeters.ParseEgressPolicies if direction == "egress" else perimeters.ParseIngressPolicies)("v1")
     try:
         policies = parse(path)
-        results.append({"titles": [p.title for p in policies], "unknown": [u for p in policies for u in unknown(p, p.title or "policy")]})
+        results.append({"titles": [p.title for p in policies], "unknown": [u for p in policies for u in unknown(p, p.title or "policy")],
+                        "open": [[p.title or "", why] for p in policies if (why := too_open(p, direction))]})
     except Exception as error:
         results.append({"error": f"{type(error).__name__}: {error}".splitlines()[0]})
 print(json.dumps(results))
@@ -96,7 +113,10 @@ def find_gcloud():
 
 
 def minimal_environment():
-    return {name: value for name, value in os.environ.items() if name in KEEP} | {"CLOUDSDK_CORE_DISABLE_PROMPTS": "1"}
+    # With usage reporting on, gcloud leaves a process running that still uses the temporary
+    # folder. Windows then refuses to delete the folder, so its cleanup errors are ignored too.
+    return {name: value for name, value in os.environ.items() if name in KEEP} | {
+        "CLOUDSDK_CORE_DISABLE_PROMPTS": "1", "CLOUDSDK_CORE_DISABLE_USAGE_REPORTING": "1"}
 
 
 def gcloud_python():
@@ -105,7 +125,7 @@ def gcloud_python():
     if not gcloud:
         return None
     try:
-        with tempfile.TemporaryDirectory() as empty:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
             info = subprocess.run([gcloud, "info", "--format=json"], capture_output=True, text=True, env=minimal_environment(), cwd=empty)
     except OSError:
         return None
@@ -131,7 +151,7 @@ def parse_with_gcloud(runtime, items):
     # parser runs in an empty folder, so a json.py or similar next to the rule files can't
     # run in place of a module. gcloud's own folders go in through argv.
     try:
-        with tempfile.TemporaryDirectory() as empty:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
             result = subprocess.run([python, "-I", "-c", PARSER, json.dumps(paths), json.dumps(items)],
                                     capture_output=True, text=True, env=env, cwd=empty)
     except OSError as error:
@@ -175,10 +195,12 @@ def known_numbers():
 
 
 def check_numbers(text):
-    """Databricks numbers by kind, and the numbers that aren't Databricks'."""
+    """Databricks numbers by kind, and the numbers that aren't Databricks'. YAML takes them with
+    double quotes, single quotes or none, as gcloud writes them. Comments don't count."""
     projects, folders = known_numbers()
     theirs, other = [], []
-    for kind, number in re.findall(r'"(projects|folders)/(\d+)"', text):
+    text = re.sub(r"(^|\s)#.*$", "", text, flags=re.M)
+    for kind, number in re.findall(r"(?<![\w/])(projects|folders)/([0-9]+)(?![\w/])", text):
         (theirs if number in (projects if kind == "projects" else folders) else other).append(f"{kind}/{number}")
     return sorted(set(theirs)), sorted(set(other))
 
@@ -195,8 +217,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("files", nargs="+", type=Path, help="rule files written by render_gcloud.py, or your own")
     parser.add_argument("--no-gcloud", action="store_true", help="skip gcloud's parser")
+    parser.add_argument("--allow-open", action="append", default=[], metavar="TITLE", help="accept the rule with this title although it's open to everyone; repeat for more")
     parser.add_argument("--live", action="store_true", help="also compare regions.json with Databricks' page")
     args = parser.parse_args(argv)
+    tolerant_output()
+    # PowerShell passes out/*.yaml on as it is.
+    args.files = [Path(name) for path in args.files for name in (not path.exists() and sorted(glob.glob(str(path))) or [path])]
 
     failed = False
     runtime = None
@@ -255,16 +281,29 @@ def main(argv=None):
             if len(results) != len(labels):
                 print(f"FAIL  gcloud's parser returned {len(results)} results for {len(labels)} files. Add --no-gcloud to skip this check.")
                 return 1
+            reported = set()
             for label, result in zip(labels, results):
                 if "error" in result:
                     print(f"FAIL  {label}: gcloud refuses it: {result['error']}")
                     failed = True
                 elif result["unknown"]:
-                    print(f"FAIL  {label}: fields the API doesn't know: {', '.join(result['unknown'])}")
+                    print(f"FAIL  {label}: fields the API doesn't know: {printable(', '.join(result['unknown']))}")
                     failed = True
                 else:
                     count = len(result["titles"])
-                    print(f"ok    {label}: gcloud reads {count} rule{'' if count == 1 else 's'}: {', '.join(t or '(no title)' for t in result['titles'])}")
+                    print(f"ok    {label}: gcloud reads {count} rule{'' if count == 1 else 's'}: {printable(', '.join(t or '(no title)' for t in result['titles']))}")
+                for title, why in result.get("open", []):
+                    if (label.partition(" with every entry")[0], title, why) in reported:
+                        continue
+                    reported.add((label, title, why))
+                    if title and title in args.allow_open:
+                        print(f"      {label}: rule {printable(title)} {why}, accepted with --allow-open")
+                        continue
+                    fix = "Name the callers, or where they come from" if "admits" in why else "Name the projects"
+                    accept = f"add --allow-open {shlex.quote(printable(title))}" if title else "give it a title and add --allow-open with it"
+                    print(f"FAIL  {label}: rule {printable(title) or '(no title)'} {why}, so the perimeter doesn't stop it. {fix}. "
+                          f"If the perimeter's owner accepts the rule as it is, {accept}.")
+                    failed = True
 
     if args.live:
         try:
@@ -278,7 +317,9 @@ def main(argv=None):
             else:
                 print("FAIL  regions.json differs from Databricks' page. Run python scripts/update_regions.py, then write the files again.")
                 failed = True
-    print("Some checks failed." if failed else "All checks passed.")
+    if args.no_gcloud:
+        print("Skipped with --no-gcloud: whether gcloud can read the files, unknown fields, and rules open to everyone.")
+    print("Some checks failed." if failed else "The other checks passed." if args.no_gcloud else "All checks passed.")
     return 1 if failed else 0
 
 

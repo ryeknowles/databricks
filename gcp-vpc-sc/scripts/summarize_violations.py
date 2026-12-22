@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from repo_data import CATALOG, decode, printable  # noqa: E402
+from repo_data import CATALOG, decode, printable, tolerant_output  # noqa: E402
 
 ROLES = {
     "control_plane_projects": "control plane",
@@ -145,6 +145,7 @@ def main():
     parser.add_argument("--fail-if-any", action="store_true", help="exit 1 if there are denials, to use this as a gate before enforcing. "
                         "An empty list passes, so export as someone who can read the log. The dry run may not log serverless compute, so test that enforced")
     args = parser.parse_args()
+    tolerant_output()
 
     try:
         text = decode(Path(args.file).read_bytes() if args.file else sys.stdin.buffer.read())
