@@ -69,7 +69,7 @@ Set `alert_emails` in the template. It creates:
 
 It covers **every** perimeter in the organization, not only this one. To limit the denials, use the [`violation-alerts`](../modules/violation-alerts) module directly with `parent = "folders/FOLDER_NUMBER"`. That gives up the change alert, because Google logs those changes in the organization, not in a folder.
 
-The change alert also fires for your own applies, dry run included, and for attempts that were refused. That's deliberate: an email you can match to a change shows that the alert works. More changes by the same caller to the same target join an incident that's still open, so read the log for the full list:
+The change alert also fires for your own applies, dry run included, and for attempts that failed. That's deliberate: an email you can match to a change shows that the alert works. More changes by the same caller to the same target join an incident that's still open, so read the log for the full list:
 
 ```bash
 gcloud logging read 'logName:"cloudaudit.googleapis.com%2Factivity" AND protoPayload.serviceName="accesscontextmanager.googleapis.com"' \
@@ -77,7 +77,7 @@ gcloud logging read 'logName:"cloudaudit.googleapis.com%2Factivity" AND protoPay
   --format='table(timestamp,protoPayload.authenticationInfo.principalEmail,protoPayload.methodName,protoPayload.resourceName,protoPayload.status.message)'
 ```
 
-Most changes appear twice, when they start and when they finish.
+A message in the last column means that the attempt failed. For a new perimeter or access level, the target is the policy: the entry's `protoPayload.request` has its name.
 
 ### When a change surprises you
 

@@ -94,7 +94,7 @@ The script groups the entries and says what each is likely to be. An empty file 
 gcloud logging read 'logName:"cloudaudit.googleapis.com%2Factivity"' --project=PROJECT_ID --freshness=30d --limit=1
 ```
 
-If that's empty too, in a project that someone changed in the last month, you probably lack the [role to read logs](plan.md#3-get-access). For the log bucket, add its `--bucket`, `--location` and `--view`, and leave out the filter.
+If that's empty too, in a project that someone changed in the last month, you probably lack the [role to read logs](plan.md#3-get-access). A role you were just given can take a few minutes to work, and the result stays empty until then. For the log bucket, add its `--bucket`, `--location` and `--view`, and leave out the filter.
 
 ```text
 1 group of denials in 1 log entry, largest first.

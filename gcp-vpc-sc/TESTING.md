@@ -56,7 +56,7 @@ On 2026-12-18, the template and module were applied to a test organization. The 
 | Two perimeters, Cloud Fetch, audit log delivery, sharing | Documentation |
 | Rolling back a perimeter whose rules name a deleted account | [Google's documentation](https://docs.cloud.google.com/vpc-service-controls/docs/supported-identities). The API call has the update mask that `gcloud --clear-resources` sends. The live API accepted a read with the same address and Preview parameter |
 | Projects that are in a perimeter through a folder | Google's documentation |
-| The alert for perimeter changes | Google's [audit log documentation](https://docs.cloud.google.com/access-context-manager/docs/audit-logging). It has the same parts as the denial alert, which was tested |
+| The email for perimeter changes | The filter was checked against a real organization's log: it matched all 108 changes and failed attempts of two months, once each. The alert has the same parts as the denial alert, which was tested |
 | `classic_compute.workspace_creation` | Documentation. The test above created a workspace with the us-central1 projects already admitted |
 | Regional serverless folders in regions other than us-central1 and us-east4 | Databricks' [folder table](https://docs.databricks.com/gcp/en/resources/ip-domain-region) |
 | Premium Assured Workloads data boundaries, such as IL4 or FedRAMP High | Google's documentation |

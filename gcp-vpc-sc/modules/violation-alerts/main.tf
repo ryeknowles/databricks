@@ -152,10 +152,11 @@ resource "google_logging_metric" "changes" {
   project     = var.project_id
   bucket_name = google_logging_project_bucket_config.denials.id
   name        = "vpc-sc-perimeter-changes"
-  description = "Changes to perimeters, access levels and access policies, and refused attempts."
+  description = "Changes to perimeters, access levels and access policies, and failed attempts."
 
-  # Most changes write two entries, one at the start and one at the end. Count the
-  # first, and entries that aren't part of an operation, such as refused attempts.
+  # In a real log, each change wrote one entry, marked as both first and last, and
+  # each failed attempt wrote one with no operation. Google also documents separate
+  # entries for the start and the end. This counts each of these once.
   filter = "${local.change_filter} AND (operation.first=true OR NOT operation.last=true)"
 
   metric_descriptor {
@@ -175,7 +176,7 @@ resource "google_logging_metric" "changes" {
     labels {
       key         = "target"
       value_type  = "STRING"
-      description = "The perimeter, access level or policy."
+      description = "The perimeter, access level or policy. For a new one, the policy it's in."
     }
   }
 
