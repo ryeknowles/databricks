@@ -8,6 +8,8 @@ cd "$(dirname "$0")/.."
 export TF_PLUGIN_CACHE_DIR="${TF_PLUGIN_CACHE_DIR:-$PWD/.terraform-cache}"
 mkdir -p "$TF_PLUGIN_CACHE_DIR"
 PYTHON="${PYTHON:-$(command -v python3 || command -v python)}"
+# In CI, a test whose tool is missing (gcloud's parser, PyYAML) fails instead of skipping.
+if [ -n "${GITHUB_ACTIONS:-}" ]; then export VPC_SC_STRICT_TESTS="${VPC_SC_STRICT_TESTS:-1}"; fi
 logs="$(mktemp -d)"
 trap 'rm -rf "$logs"' EXIT
 
@@ -22,7 +24,11 @@ done
 
 run() { # name, command...
   local name="$1"; shift
-  if "$@" >"$logs/$name" 2>&1; then echo "  ok    $name"; return; fi
+  if "$@" >"$logs/$name" 2>&1; then
+    # unittest reports skips only in its own output, so show them here.
+    echo "  ok    $name$(grep -o 'skipped=[0-9]*' "$logs/$name" | head -n 1 | sed 's/^/ (/; s/$/)/')"
+    return
+  fi
   echo "  FAIL  $name"
   cat "$logs/$name"
   # Shows the failure on the commit, where no sign-in is needed to read it.

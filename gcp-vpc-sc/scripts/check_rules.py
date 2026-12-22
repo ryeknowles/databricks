@@ -44,6 +44,7 @@ import render_gcloud  # noqa: E402
 # fields the API doesn't define.
 PARSER = r"""
 import json, sys
+sys.path[:0] = json.loads(sys.argv[1])
 from apitools.base.protorpclite import messages
 from googlecloudsdk.command_lib.accesscontextmanager import perimeters
 
@@ -57,7 +58,7 @@ def unknown(message, path):
     return found
 
 results = []
-for direction, path in json.loads(sys.argv[1]):
+for direction, path in json.loads(sys.argv[2]):
     parse = (perimeters.ParseEgressPolicies if direction == "egress" else perimeters.ParseIngressPolicies)("v1")
     try:
         policies = parse(path)
@@ -68,14 +69,25 @@ print(json.dumps(results))
 """
 
 
+# What the parser keeps from the environment: enough for gcloud's modules to import and
+# find their configuration, and nothing else.
+KEEP = {"PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "SYSTEMDRIVE", "TEMP", "TMP", "TMPDIR",
+        "LANG", "LC_ALL", "LC_CTYPE", "CLOUDSDK_CONFIG"}
+
 # Written by --annotate, or used in this folder's docs.
 PLACEHOLDERS = {"AUDIT_LOG_BUCKET_PROJECT_NUMBER", "BIGQUERY_CONNECTION_ACCOUNT", "PROJECT_ID", "POLICY_NUMBER", "CREDENTIAL", "WORKSPACE_ID"}
 
 
+def gcloud_in_current_folder(gcloud):
+    """On Windows, which() looks in the current folder first by default, where a file named
+    gcloud could sit next to the rule files."""
+    return os.name == "nt" and Path(gcloud).resolve().parent == Path.cwd().resolve()
+
+
 def gcloud_python():
-    """(python, environment) that can import gcloud's modules, or None."""
+    """(python, the folders that hold gcloud's modules), or None."""
     gcloud = shutil.which("gcloud")
-    if not gcloud:
+    if not gcloud or gcloud_in_current_folder(gcloud):
         return None
     info = subprocess.run([gcloud, "info", "--format=json"], capture_output=True, text=True)
     if info.returncode:
@@ -85,13 +97,20 @@ def gcloud_python():
     if not root or not python:
         return None
     lib = Path(root) / "lib"
-    return python, {"PYTHONPATH": os.pathsep.join([str(lib), str(lib / "third_party")]), "CLOUDSDK_CORE_DISABLE_PROMPTS": "1"}
+    return python, [str(lib), str(lib / "third_party")]
 
 
 def parse_with_gcloud(runtime, items):
     """items: [(direction, path)]. Returns one result per item."""
-    python, env = runtime
-    result = subprocess.run([python, "-c", PARSER, json.dumps(items)], capture_output=True, text=True, env={**os.environ, **env})
+    python, paths = runtime
+    items = [(kind, str(Path(path).resolve())) for kind, path in items]
+    env = {name: value for name, value in os.environ.items() if name in KEEP} | {"CLOUDSDK_CORE_DISABLE_PROMPTS": "1"}
+    # -I leaves the current folder and PYTHON* variables out of the module search, and the
+    # parser runs in an empty folder, so a json.py or similar next to the rule files can't
+    # run in place of a module. gcloud's own folders go in through argv.
+    with tempfile.TemporaryDirectory() as empty:
+        result = subprocess.run([python, "-I", "-c", PARSER, json.dumps(paths), json.dumps(items)],
+                                capture_output=True, text=True, env=env, cwd=empty)
     if result.returncode:
         raise RuntimeError("couldn't run gcloud's parser: " + (result.stderr.strip().splitlines() or ["no output"])[-1])
     return json.loads(result.stdout)
@@ -154,6 +173,9 @@ def main(argv=None):
     failed = False
     runtime = None
     if not args.no_gcloud:
+        if (found := shutil.which("gcloud")) and gcloud_in_current_folder(found):
+            print("FAIL  The first gcloud on the search path is in the current folder, next to the files. Run this from another folder.")
+            return 1
         runtime = gcloud_python()
         if not runtime:
             print("FAIL  gcloud isn't installed or didn't answer `gcloud info`. Install the Google Cloud SDK, or add --no-gcloud.")
@@ -162,7 +184,12 @@ def main(argv=None):
     with tempfile.TemporaryDirectory() as folder:
         jobs, labels = [], []
         for path in args.files:
-            text = path.read_text(encoding="utf-8-sig")
+            try:
+                text = path.read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeDecodeError) as error:
+                print(f"FAIL  {path}: can't read it: {error}")
+                failed = True
+                continue
             try:
                 kind = direction(text)
             except ValueError as error:

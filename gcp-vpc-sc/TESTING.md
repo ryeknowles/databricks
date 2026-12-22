@@ -69,7 +69,7 @@ If you test one of these, please open an issue with what you saw. Remove project
 
 ## Automated checks
 
-`scripts/check.sh` runs on every push and pull request that changes this folder, once with the newest Google provider and once with the oldest the modules allow. It uses no credentials and creates nothing.
+`scripts/check.sh` runs when a push to `main` or a pull request changes this folder or its workflow, once with the newest Google provider and once with the oldest the modules allow. It uses no credentials and creates nothing.
 
 - The module's rules for each setting, and the mistakes it must reject.
 - The alerts collect and count the right log entries, for an organization and for a folder.
@@ -78,7 +78,7 @@ If you test one of these, please open an issue with what you saw. Remove project
 - The `gcloud` renderer and the Terraform module produce the same rules.
 - Merged into an existing perimeter, the renderer keeps the owner's rules and replaces only its own.
 - Annotated files hold the same rules as plain ones once the comments are out, every Databricks number in them has a comment, and switching every entry on gives the full set of rules.
-- If the Google Cloud SDK is installed, gcloud's own parser reads the annotated files for four kinds of setup, as written and with every entry switched on, with no fields the API doesn't define. Without the SDK this check is skipped.
+- If the Google Cloud SDK is installed, gcloud's own parser reads the annotated files for four kinds of setup, as written and with every entry switched on, with no fields the API doesn't define. A Python module placed next to the files, such as a `json.py`, isn't loaded by the parser. Without the SDK this check is skipped on your machine; in CI a skipped check fails the run (`VPC_SC_STRICT_TESTS=1`), and so does a skipped PyYAML check.
 - The files in `gcloud/` match what the renderer writes for the commands in its README.
 - The denial summary names the right cause for each kind of denial, keeps perimeters apart, and rejects an empty export.
 - Links between the documents work.

@@ -6,7 +6,8 @@
 ## Databricks' control plane managing cluster VMs and the workspace bucket in your projects. Databricks
 ## documents Any identity for this rule; its sources, Databricks' control plane and Unity Catalog projects for
 ## the region, which are the same for every customer there, limit it, together with IAM on your resources.
-## BigQuery is in it for Lakehouse Federation, as in Databricks' example rule.
+## BigQuery is in it for Lakehouse Federation, as in the example rule on Databricks' classic Private Service
+## Connect page.
 - title: "databricks-control-plane"
   ingressFrom:
     identityType: "ANY_IDENTITY"

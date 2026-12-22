@@ -256,7 +256,7 @@ For files a security team reviews and applies later, add `--annotate`. Every Dat
 - the us-central1 projects for creating a workspace, a BigQuery entry for Lakehouse Federation if the perimeter restricts BigQuery and `--bigquery-federation` is off, an audit log delivery rule with a placeholder project, and a system tables egress rule,
 - entries from the example rules on Databricks' [inbound Private Service Connect page](https://docs.databricks.com/gcp/en/security/network/front-end/front-end-private-connect#configure-vpc-service-controls-optional) that the [classic page's example](https://docs.databricks.com/gcp/en/security/network/classic/private-service-connect#configure-vpc-service-controls-optional) and the module don't have: `artifactregistry.googleapis.com/DockerRead` in the egress rule, and `container.googleapis.com` if the perimeter restricts it.
 
-If you can't export the perimeter, `--restricted-service` names the APIs it restricts today; repeat it for each. The printed create commands then restrict only those. `--label` sets the comment for one of your projects or accounts:
+If you can't export the perimeter, `--restricted-service` names the APIs it restricts today; repeat it for each. The printed create commands then restrict only those. If `storage.googleapis.com` isn't one of them, the script warns and leaves out the Cloud Storage rules, or with `--annotate` writes them to switch on later: the perimeter then doesn't protect the Cloud Storage buckets in its projects, such as the workspace bucket and Unity Catalog data stored there, and the Terraform module refuses that setting. `--label` sets the comment for one of your projects or accounts:
 
 ```bash
 python scripts/render_gcloud.py \

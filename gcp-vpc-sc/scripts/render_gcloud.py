@@ -334,10 +334,12 @@ def where(regions, args):
 def describe(value, title, args):
     """The inline comment for a project, folder, account or endpoint in the rule called title."""
     if value in args.labels:
+        args.used_labels.add(value)
         return args.labels[value]
     if match := re.fullmatch(r"projects/(\w+)", value):
         number = match.group(1)
         if number in args.labels:
+            args.used_labels.add(number)
             return args.labels[number]
         if number in args.compute_project:
             return "your project where Databricks runs (--compute-project)"
@@ -380,7 +382,7 @@ def rule_notes(rule):
                  "its sources, Databricks' control plane and Unity Catalog projects for the region, which are the same for every",
                  "customer there, limit it, together with IAM on your resources."]
         if "bigquery.googleapis.com" in services:
-            lines.append("BigQuery is in it for Lakehouse Federation, as in Databricks' example rule.")
+            lines.append("BigQuery is in it for Lakehouse Federation, as in the example rule on Databricks' classic Private Service Connect page.")
         return lines
     if title == "databricks-serverless-folder" and "identityType" in rule.get("ingressFrom", {}):
         return ["Serverless compute reading and writing your data. Serverless folders contain projects that Databricks shares",
@@ -488,6 +490,18 @@ def merge(existing, ours):
     return [r for r in existing if r.get("title") not in titles] + ours
 
 
+def storage_warning(restricted, annotated=False):
+    """The warning for a perimeter that doesn't restrict Cloud Storage, or None. The module refuses one."""
+    if "storage.googleapis.com" in restricted:
+        return None
+    return ("The perimeter doesn't protect storage.googleapis.com, so the Cloud Storage rules were "
+            + ("written as entries to switch on later." if annotated else "left out.")
+            + " Without it, the perimeter doesn't protect the Cloud Storage buckets in its projects, such as the workspace bucket"
+            " and Unity Catalog data stored there. "
+            + ("Switch them on in the same change that restricts it, in the dry run first." if annotated else
+               "Restrict it in the same change as the Cloud Storage rules, in the dry run first: rerun the script with it restricted."))
+
+
 def merge_warnings(config, ingress, egress, annotated=False):
     members = set(config.get("resources", []))
     targets = unique(p for r in ingress for p in r["ingressTo"]["resources"])
@@ -498,9 +512,8 @@ def merge_warnings(config, ingress, egress, annotated=False):
                      "gcloud access-context-manager lookup-configured-perimeter --resource=PROJECT. If one isn't covered, agree" if folders else "Agree")
         warnings.append(f"Not listed in the perimeter's resources: {', '.join(missing)}. {inherited} with the owner to add {'it' if folders else 'them'}, for example with "
                         f"--add-resources={'PROJECT' if folders else ','.join(missing)} on the dry-run update.")
-    if "storage.googleapis.com" not in config.get("restrictedServices", []):
-        warnings.append("The perimeter doesn't protect storage.googleapis.com, so the Cloud Storage rules were "
-                        + ("written as entries to switch on later." if annotated else "left out.") + " Add the service first.")
+    if warning := storage_warning(config.get("restrictedServices", []), annotated):
+        warnings.append(warning)
     titles = {r["title"] for r in ingress + egress}
     older = [r["title"] for r in config.get("ingressPolicies", []) + config.get("egressPolicies", [])
              if r.get("title", "").startswith("databricks-") and r["title"] not in titles]
@@ -602,11 +615,15 @@ def parse_args(argv=None):
         parser.error("--merge-with reads the restricted services from the export; leave out --restricted-service")
     if args.label and not args.annotate:
         parser.error("--label needs --annotate")
-    args.labels = {}
+    args.labels, args.used_labels = {}, set()
     for label in args.label:
         value, sep, text = label.partition("=")
-        if not sep or not value or not text.strip() or '"' in text or "\n" in text:
-            parser.error(f"{label!r} should be VALUE=TEXT, with no double quotes in the text")
+        # isprintable() is False for every line break PyYAML and splitlines() know, so a
+        # label can't end its comment and start a line of its own.
+        if not sep or not value or not text.strip() or '"' in text or not label.isprintable():
+            parser.error(f"{label!r} should be VALUE=TEXT on one line, with no double quotes or characters that don't print")
+        if value in args.labels:
+            parser.error(f"--label {value} is given twice; give it once")
         args.labels[value] = text.strip()
     return args
 
@@ -679,11 +696,17 @@ def main():
         if annotated and name in texts:
             extra = f", {count_switch_ons(annotated[0] if name == 'ingress.yaml' else annotated[1])} entries to switch on later"
         print(f"Wrote {args.out / name}: {len(rules)} rules{extra}")
+    for value in args.labels:
+        if value not in args.used_labels:
+            print(f"Warning: --label {value} matches nothing in Databricks' rules, so it wasn't used. Give a project number, "
+                  "or an account with its prefix as it appears in the files, such as serviceAccount:NAME@PROJECT.iam.gserviceaccount.com.")
     if args.merge_with:
         for warning in warnings:
             print(f"Warning: {warning}")
         print(merge_commands(perimeter, has_dry_run, args.out, ingress, egress))
     elif args.restricted_service:
+        if warning := storage_warning(restricted, bool(annotated)):
+            print(f"Warning: {warning}")
         print(EXISTING_NOTE.format(files=" ".join(shell_path(args.out / n) for n in ("ingress.yaml", "egress.yaml"))))
         print(commands(args, args.out, ingress, egress, restricted))
     else:

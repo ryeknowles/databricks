@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -22,6 +23,18 @@ try:
     import yaml
 except ImportError:
     yaml = None
+
+# check.sh sets this under GitHub Actions, so that a test whose tool is missing fails there instead of skipping unseen.
+STRICT = os.environ.get("VPC_SC_STRICT_TESTS") == "1"
+
+
+def needs(available, reason):
+    """Skip when a tool is missing, or fail under VPC_SC_STRICT_TESTS=1."""
+    if available:
+        return
+    if STRICT:
+        raise AssertionError(f"{reason}, and VPC_SC_STRICT_TESTS=1 doesn't allow skipping")
+    raise unittest.SkipTest(reason)
 
 
 def denial(direction, principal, source="", target="projects/222222222222", service="storage.googleapis.com",
@@ -164,8 +177,8 @@ class RenderGcloud(unittest.TestCase):
         self.assertIn("--clear-egress-policies", text)
         self.assertIn("--perimeter-ingress-policies", text)
 
-    @unittest.skipUnless(yaml, "PyYAML isn't installed")
     def test_yaml_reads_back_unchanged(self):
+        needs(yaml, "PyYAML isn't installed")
         flags = ("--region us-central1 --compute-project 1 --data-project 3 --serverless-folder all --serverless-identity user:a@example.com "
                  "--serverless-psc-endpoint projects/p/global/forwardingRules/r --audit-log-project 3")
         for rules in render_gcloud.build(render_gcloud.parse_args(flags.split())):
@@ -252,8 +265,8 @@ class MergeWithExistingPerimeter(unittest.TestCase):
         self.assertIn("perimeters update shared", out)
         self.assertIn("before-ingress.yaml", out)
 
-    @unittest.skipUnless(yaml, "PyYAML isn't installed")
     def test_merged_yaml_reads_back_unchanged(self):
+        needs(yaml, "PyYAML isn't installed")
         perimeter = self.perimeter(extra=[{"title": "flags", "ingressFrom": {"identityType": "ANY_IDENTITY", "sources": []}, "ingressTo": {"resources": ["*"], "operations": [{"serviceName": "*"}], "x": {}}}])
         _, files = self.render(perimeter)
         rules = yaml.safe_load(files["ingress.yaml"])
@@ -422,7 +435,36 @@ class AnnotatedRules(unittest.TestCase):
         self.assertIn("needs --annotate", rejected(base + "--label 1=x"))
         self.assertIn("isn't a service name", rejected(base + "--restricted-service storage"))
         self.assertIn("VALUE=TEXT", rejected(base + "--annotate --label 1"))
+        for broken in ("1=a\u2028- title: injected", "1=a\rb", "1=a\x85b"):
+            with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit):
+                render_gcloud.parse_args(base.split() + ["--annotate", "--label", broken])
+            self.assertIn("on one line", error.getvalue())
+        with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit):
+            render_gcloud.parse_args(base.split() + ["--annotate", "--label", "1=a", "--label", "1=b"])
+        self.assertIn("given twice", error.getvalue())
         self.assertIn("leave out --restricted-service", rejected(base + "--merge-with p.json --restricted-service storage.googleapis.com"))
+
+    def test_warns_when_storage_isnt_restricted(self):
+        for extra in ([], ["--annotate"]):
+            with tempfile.TemporaryDirectory() as folder, self.subTest(extra):
+                result = subprocess.run([sys.executable, str(ROOT / "scripts" / "render_gcloud.py"), *self.CASES["nothing_restricted"].split(),
+                                         *extra, "--out", folder], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Warning: The perimeter doesn't protect storage.googleapis.com", result.stdout)
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run([sys.executable, str(ROOT / "scripts" / "render_gcloud.py"), *self.CASES["existing_perimeter"].split(),
+                                     "--out", folder], capture_output=True, text=True)
+        self.assertNotIn("doesn't protect storage.googleapis.com", result.stdout)
+
+    def test_a_label_that_matches_nothing_is_reported(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run([sys.executable, str(ROOT / "scripts" / "render_gcloud.py"), *self.CASES["serverless_only"].split(), "--annotate",
+                                     "--label", "111=prod", "--label", "999=typo", "--label", "db-1@prod-gcp-us-west4.iam.gserviceaccount.com=no prefix",
+                                     "--out", folder], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--label 999 matches nothing", result.stdout)
+        self.assertIn("--label db-1@prod-gcp-us-west4.iam.gserviceaccount.com matches nothing", result.stdout)
+        self.assertNotIn("--label 111 matches nothing", result.stdout)
 
     def test_merge_leaves_the_owners_rules_as_exported(self):
         owner = MergeWithExistingPerimeter.OWNER_RULE
@@ -459,6 +501,17 @@ class CheckRules(unittest.TestCase):
                 self.assertEqual(check_rules.main([str(path), "--no-gcloud"]), 1)
         self.assertIn("isn't a list of ingress or egress rules", out.getvalue())
 
+    def test_a_file_it_cant_read_fails_and_the_rest_are_checked(self):
+        with tempfile.TemporaryDirectory() as folder:
+            binary, good = Path(folder, "binary.yaml"), Path(folder, "egress.yaml")
+            binary.write_bytes(b"\xff\xfe\x00bad")
+            good.write_text("[]\n", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(check_rules.main([str(Path(folder, "missing.yaml")), str(binary), str(good), "--no-gcloud"]), 1)
+        self.assertIn("missing.yaml: can't read it", out.getvalue())
+        self.assertIn("binary.yaml: can't read it", out.getvalue())
+        self.assertIn("egress.yaml: no rules", out.getvalue())
+
     def test_placeholders_fail_without_gcloud(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder, "ingress.yaml")
@@ -469,8 +522,11 @@ class CheckRules(unittest.TestCase):
         self.assertIn("replace the placeholder AUDIT_LOG_BUCKET_PROJECT_NUMBER", out.getvalue())
 
 
-@unittest.skipUnless(check_rules.parser_available(), "the Google Cloud SDK isn't installed, or its parser didn't load")
 class CheckRulesWithGcloud(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        needs(check_rules.parser_available(), "the Google Cloud SDK isn't installed, or its parser didn't load")
+
     def check(self, files):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             code = check_rules.main([str(f) for f in files])
@@ -485,6 +541,20 @@ class CheckRulesWithGcloud(unittest.TestCase):
                 code, out = self.check([Path(folder, "ingress.yaml"), Path(folder, "egress.yaml")])
                 self.assertEqual(code, 0, out)
                 self.assertIn("with every entry switched on: gcloud reads", out)
+
+    def test_a_module_next_to_the_files_doesnt_run(self):
+        # A json.py in the current folder would replace the standard module if the
+        # parser's Python looked there.
+        with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
+            marker = Path(folder, "ran")
+            Path(folder, "json.py").write_text(f"open({str(marker)!r}, 'w').close()\nfrom importlib import import_module\n", encoding="utf-8")
+            rule = render_gcloud.build(render_gcloud.parse_args("--region us-central1 --compute-project 1".split()))[0]
+            Path(folder, "ingress.yaml").write_text("\n".join(render_gcloud.to_yaml(rule)) + "\n", encoding="utf-8")
+            stack.callback(os.chdir, os.getcwd())
+            os.chdir(folder)
+            code, out = self.check([Path("ingress.yaml")])
+            self.assertEqual(code, 0, out)
+            self.assertFalse(marker.exists(), "the planted json.py ran")
 
     def test_unknown_fields_fail(self):
         rule = render_gcloud.build(render_gcloud.parse_args("--region us-central1 --compute-project 1".split()))[0][0]
