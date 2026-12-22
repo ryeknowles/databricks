@@ -78,6 +78,15 @@ class SummarizeViolations(unittest.TestCase):
         self.assertIn("databricks (policy 42)", text)
         self.assertIn("other_team (policy 42)", text)
 
+    def test_ignores_perimeter_changes(self):
+        # The log bucket holds these too.
+        change = {"timestamp": "2026-01-01T00:00:00Z", "protoPayload": {
+            "serviceName": "accesscontextmanager.googleapis.com",
+            "methodName": "google.identity.accesscontextmanager.v1.AccessContextManager.UpdateServicePerimeter",
+            "authenticationInfo": {"principalEmail": "ana@example.com"}}}
+        self.assertIn("No VPC Service Controls denials", summarize([change], "--fail-if-any").stdout.decode())
+        self.assertEqual(summarize([change], "--fail-if-any").returncode, 0)
+
     def test_perimeter_from_the_policy_info(self):
         entry = denial("egress", "ana@example.com")
         metadata = entry["protoPayload"]["metadata"]

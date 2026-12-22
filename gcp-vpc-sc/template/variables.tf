@@ -169,7 +169,7 @@ variable "staged" {
 }
 
 variable "alert_emails" {
-  description = "Addresses to email when the enforced perimeter refuses a request. Null skips the log bucket and the alert."
+  description = "Addresses to email when an enforced perimeter refuses a request, and when someone changes a perimeter or access level. Null skips the log bucket and the alerts."
   type        = list(string)
   default     = null
 }

@@ -12,7 +12,8 @@ Keeping the perimeter correct after launch. Most problems later come from change
 | Add a data project | [Stage it](#add-a-project) |
 | Open an office, or change VPN provider | Add the new address to the access level first, remove the old one after the move |
 | Turn on a Databricks feature | Try it in a dev perimeter, and read the log |
-| Get an alert | [Read the reason](troubleshooting.md#read-the-reason), and decide whether the caller should have access |
+| Get a `request refused` alert | [Read the reason](troubleshooting.md#read-the-reason), and decide whether the caller should have access |
+| Get a `perimeter changed` alert | Match it to a change you expected. If nobody can explain it, [look into it](#when-a-change-surprises-you) |
 
 ## Make a change safely
 
@@ -61,11 +62,30 @@ staged = {
 
 Set `alert_emails` in the template. It creates:
 
-- an organization log sink that copies every denial, enforced and dry run, from every project,
+- an organization log sink that copies every denial, enforced and dry run, from every project, and every change to a perimeter, access level or access policy,
 - a log bucket in the admin project, outside the perimeter, that keeps them for 90 days,
-- an alert for enforced denials, with one incident per project, caller, API and reason.
+- an alert for enforced denials, `VPC-SC: request refused`, with one incident per project, caller, API and reason,
+- an alert for changes, `VPC-SC: perimeter changed`, with one incident per caller, call and target.
 
-It covers **every** perimeter in the organization, not only this one. To limit it, use the [`violation-alerts`](../modules/violation-alerts) module directly with `parent = "folders/FOLDER_NUMBER"`.
+It covers **every** perimeter in the organization, not only this one. To limit the denials, use the [`violation-alerts`](../modules/violation-alerts) module directly with `parent = "folders/FOLDER_NUMBER"`. That gives up the change alert, because Google logs those changes in the organization, not in a folder.
+
+The change alert also fires for your own applies, dry run included, and for attempts that were refused. That's deliberate: an email you can match to a change shows that the alert works. More changes by the same caller to the same target join an incident that's still open, so read the log for the full list:
+
+```bash
+gcloud logging read 'logName:"cloudaudit.googleapis.com%2Factivity" AND protoPayload.serviceName="accesscontextmanager.googleapis.com"' \
+  --project=ADMIN_PROJECT_ID --bucket=vpc-sc-denials --location=global --view=_AllLogs --freshness=7d \
+  --format='table(timestamp,protoPayload.authenticationInfo.principalEmail,protoPayload.methodName,protoPayload.resourceName,protoPayload.status.message)'
+```
+
+Most changes appear twice, when they start and when they finish.
+
+### When a change surprises you
+
+1. Run `terraform plan`. It shows how the perimeter now differs from your configuration, and applying puts it back.
+2. Find the caller in the log, and ask them. If they didn't do it, treat the account as compromised.
+3. Check who can change perimeters: `gcloud access-context-manager policies get-iam-policy POLICY_NUMBER`, and the organization's own grants of Access Context Manager roles.
+
+The alert doesn't see those organization grants, or changes to the alert itself. Anyone who administers the admin project or the organization's log sinks can turn it off, so keep both groups small.
 
 The bucket matters more than the email. People who are locked out of a project can't read its logs.
 

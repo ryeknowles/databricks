@@ -71,4 +71,5 @@ ingress_rules = {
 
 # --- Alerts -----------------------------------------------------------------
 
+# Emailed when a request is refused, and when anyone changes a perimeter.
 alert_emails = ["cloud-security@example.com"]

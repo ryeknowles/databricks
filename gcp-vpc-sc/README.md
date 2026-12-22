@@ -68,9 +68,9 @@ Each has a ready-made block for `terraform.tfvars`.
 
 | Path | What it is |
 |---|---|
-| [`template/`](template) | The configuration to copy: one perimeter, its rules, and an alert |
+| [`template/`](template) | The configuration to copy: one perimeter, its rules, and two alerts |
 | [`modules/databricks-vpc-sc/`](modules/databricks-vpc-sc) | The perimeter module. It knows Databricks' project numbers for all 15 regions and rejects common mistakes at plan time |
-| [`modules/violation-alerts/`](modules/violation-alerts) | Collects denials in a log bucket outside the perimeter, and emails you |
+| [`modules/violation-alerts/`](modules/violation-alerts) | Collects denials and perimeter changes in a log bucket outside the perimeter, and emails you |
 | [`modules/serverless-psc-endpoint/`](modules/serverless-psc-endpoint) | A private endpoint from serverless compute to Google APIs |
 | [`examples/`](examples) | Two perimeters, and the serverless endpoint |
 | [`scripts/summarize_violations.py`](scripts/summarize_violations.py) | Groups the denial log and says what each group probably is |

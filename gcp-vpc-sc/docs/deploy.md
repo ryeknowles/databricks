@@ -76,7 +76,9 @@ python ../scripts/summarize_violations.py denials.json
 Run it for each project in the perimeter. Or, if you set `alert_emails`, read them all at once from the log bucket:
 
 ```bash
-gcloud logging read --project=ADMIN_PROJECT_ID --bucket=vpc-sc-denials --location=global \
+gcloud logging read \
+  'protoPayload.metadata."@type"="type.googleapis.com/google.cloud.audit.VpcServiceControlAuditMetadata"' \
+  --project=ADMIN_PROJECT_ID --bucket=vpc-sc-denials --location=global \
   --view=_AllLogs --freshness=7d --format=json > denials.json
 ```
 
@@ -199,6 +201,8 @@ Expect a `403` that says `Request is prohibited by organization's policy` with a
 **From inside to outside.** In a notebook on a classic cluster, try to write to a bucket you own in a project outside the perimeter. Expect the same error.
 
 **From serverless.** Run `LIST 'gs://YOUR_DATA_BUCKET/'` on a serverless warehouse. Expect it to work.
+
+**The alerts.** If you set `alert_emails`, step 5 should have sent a `VPC-SC: perimeter changed` email, and the test from outside a `VPC-SC: request refused` one. If either is missing, find out why before you rely on them.
 
 Then read [Operate](operate.md).
 

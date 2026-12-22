@@ -1,5 +1,6 @@
-# Sends every VPC Service Controls denial, enforced and dry run, to one log
-# bucket, and emails you when an enforced one appears.
+# Sends every VPC Service Controls denial, enforced and dry run, and every change
+# to a perimeter or access level to one log bucket. Emails you when an enforced
+# perimeter refuses a request, and when someone changes the configuration.
 #
 # The bucket must be in a project outside the perimeter. People who are blocked
 # by the perimeter can't read logs inside it, which is exactly when they need to.
@@ -16,7 +17,7 @@ terraform {
 }
 
 variable "parent" {
-  description = "Where to collect denials from: organizations/ORG_NUMBER or folders/FOLDER_NUMBER."
+  description = "Where to collect from: organizations/ORG_NUMBER or folders/FOLDER_NUMBER. A folder gets denials only: Google logs perimeter changes in the organization."
   type        = string
 
   validation {
@@ -43,13 +44,13 @@ variable "bucket_id" {
 }
 
 variable "retention_days" {
-  description = "Days to keep denials."
+  description = "Days to keep the entries."
   type        = number
   default     = 90
 }
 
 variable "emails" {
-  description = "Addresses to email when an enforced perimeter refuses a request. Empty creates no alert."
+  description = "Addresses to email when an enforced perimeter refuses a request, and when someone changes a perimeter or access level. Empty creates no alerts."
   type        = list(string)
   default     = []
 }
@@ -58,6 +59,16 @@ locals {
   scope      = split("/", var.parent)[0]
   scope_id   = split("/", var.parent)[1]
   all_filter = "protoPayload.metadata.\"@type\"=\"type.googleapis.com/google.cloud.audit.VpcServiceControlAuditMetadata\""
+
+  # Every write to the Access Context Manager API: perimeters, access levels,
+  # policies, and who may change them. In this language OR binds tighter than AND,
+  # so the parentheses matter.
+  change_filter = "logName:\"cloudaudit.googleapis.com%2Factivity\" AND protoPayload.serviceName=\"accesscontextmanager.googleapis.com\""
+  sink_filter   = local.scope == "organizations" ? "(${local.all_filter}) OR (${local.change_filter})" : local.all_filter
+
+  read_flags = "--project=${var.project_id} --bucket=${var.bucket_id} --location=${var.location} --view=_AllLogs --freshness=7d"
+
+  alert_on_changes = local.scope == "organizations" && length(var.emails) > 0
 
   writer_identity = local.scope == "organizations" ? (
     one(google_logging_organization_sink.denials[*].writer_identity)
@@ -69,7 +80,7 @@ resource "google_logging_project_bucket_config" "denials" {
   location       = var.location
   bucket_id      = var.bucket_id
   retention_days = var.retention_days
-  description    = "VPC Service Controls denials, enforced and dry run."
+  description    = "VPC Service Controls denials, enforced and dry run, and changes to perimeters."
 }
 
 resource "google_logging_organization_sink" "denials" {
@@ -79,7 +90,7 @@ resource "google_logging_organization_sink" "denials" {
   org_id           = local.scope_id
   destination      = "logging.googleapis.com/${google_logging_project_bucket_config.denials.id}"
   include_children = true
-  filter           = local.all_filter
+  filter           = local.sink_filter
 }
 
 resource "google_logging_folder_sink" "denials" {
@@ -89,7 +100,7 @@ resource "google_logging_folder_sink" "denials" {
   folder           = local.scope_id
   destination      = "logging.googleapis.com/${google_logging_project_bucket_config.denials.id}"
   include_children = true
-  filter           = local.all_filter
+  filter           = local.sink_filter
 }
 
 resource "google_project_iam_member" "sink_writer" {
@@ -135,11 +146,51 @@ resource "google_logging_metric" "enforced" {
   }
 }
 
+resource "google_logging_metric" "changes" {
+  count = local.alert_on_changes ? 1 : 0
+
+  project     = var.project_id
+  bucket_name = google_logging_project_bucket_config.denials.id
+  name        = "vpc-sc-perimeter-changes"
+  description = "Changes to perimeters, access levels and access policies, and refused attempts."
+
+  # Most changes write two entries, one at the start and one at the end. Count the
+  # first, and entries that aren't part of an operation, such as refused attempts.
+  filter = "${local.change_filter} AND (operation.first=true OR NOT operation.last=true)"
+
+  metric_descriptor {
+    metric_kind = "DELTA"
+    value_type  = "INT64"
+
+    labels {
+      key         = "principal"
+      value_type  = "STRING"
+      description = "Who made the change."
+    }
+    labels {
+      key         = "method"
+      value_type  = "STRING"
+      description = "What they called, for example UpdateServicePerimeter."
+    }
+    labels {
+      key         = "target"
+      value_type  = "STRING"
+      description = "The perimeter, access level or policy."
+    }
+  }
+
+  label_extractors = {
+    principal = "EXTRACT(protoPayload.authenticationInfo.principalEmail)"
+    method    = "REGEXP_EXTRACT(protoPayload.methodName, \"([^.]+)$\")"
+    target    = "EXTRACT(protoPayload.resourceName)"
+  }
+}
+
 resource "google_monitoring_notification_channel" "email" {
   for_each = toset(var.emails)
 
   project      = var.project_id
-  display_name = "VPC-SC denials: ${each.value}"
+  display_name = "VPC-SC alerts: ${each.value}"
   type         = "email"
   labels       = { email_address = each.value }
 }
@@ -201,12 +252,73 @@ resource "google_monitoring_alert_policy" "enforced" {
   }
 }
 
+resource "google_monitoring_alert_policy" "changes" {
+  count = local.alert_on_changes ? 1 : 0
+
+  project      = var.project_id
+  display_name = "VPC-SC: perimeter changed"
+  combiner     = "OR"
+
+  conditions {
+    display_name = "Someone changed a perimeter, access level or access policy"
+
+    condition_threshold {
+      filter          = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.changes[0].name}\" AND resource.type=\"logging_bucket\""
+      comparison      = "COMPARISON_GT"
+      threshold_value = 0
+      duration        = "0s"
+
+      # One incident per caller, call and target. One apply can make several calls.
+      aggregations {
+        alignment_period     = "60s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
+        group_by_fields = [
+          "metric.label.principal",
+          "metric.label.method",
+          "metric.label.target",
+        ]
+      }
+
+      trigger {
+        count = 1
+      }
+    }
+  }
+
+  alert_strategy {
+    auto_close = "1800s"
+  }
+
+  notification_channels = [for c in google_monitoring_notification_channel.email : c.id]
+
+  documentation {
+    mime_type = "text/markdown"
+    content   = <<-EOT
+      `$${metric.label.principal}` called `$${metric.label.method}` on
+      `$${metric.label.target}`, or tried to.
+
+      Match it to a change you expected. If nobody can explain it, compare the
+      perimeter with your Terraform configuration by running a plan, and treat
+      the caller as compromised until you know more.
+
+      The entries in the `${var.bucket_id}` log bucket in project
+      `${var.project_id}` show the request and whether it succeeded.
+    EOT
+  }
+}
+
 output "log_bucket" {
-  description = "Full name of the log bucket that collects denials."
+  description = "Full name of the log bucket that collects denials and changes."
   value       = google_logging_project_bucket_config.denials.id
 }
 
 output "read_command" {
   description = "Command that lists the last week of denials."
-  value       = "gcloud logging read --project=${var.project_id} --bucket=${var.bucket_id} --location=${var.location} --view=_AllLogs --freshness=7d --format=json"
+  value       = "gcloud logging read '${local.all_filter}' ${local.read_flags} --format=json"
+}
+
+output "read_changes_command" {
+  description = "Command that lists the last week of perimeter changes. Null for a folder."
+  value       = local.scope == "organizations" ? "gcloud logging read '${local.change_filter}' ${local.read_flags} --format='table(timestamp,protoPayload.authenticationInfo.principalEmail,protoPayload.methodName,protoPayload.resourceName,protoPayload.status.message)'" : null
 }

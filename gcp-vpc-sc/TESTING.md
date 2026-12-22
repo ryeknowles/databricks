@@ -56,6 +56,7 @@ On 2026-12-18, the template and module were applied to a test organization. The 
 | Two perimeters, Cloud Fetch, audit log delivery, sharing | Documentation |
 | Rolling back a perimeter whose rules name a deleted account | [Google's documentation](https://docs.cloud.google.com/vpc-service-controls/docs/supported-identities). The API call has the update mask that `gcloud --clear-resources` sends |
 | Projects that are in a perimeter through a folder | Google's documentation |
+| The alert for perimeter changes | Google's [audit log documentation](https://docs.cloud.google.com/access-context-manager/docs/audit-logging). It has the same parts as the denial alert, which was tested |
 | `classic_compute.workspace_creation` | Documentation. The test above created a workspace with the us-central1 projects already admitted |
 | Regional serverless folders in regions other than us-central1 and us-east4 | Databricks' [folder table](https://docs.databricks.com/gcp/en/resources/ip-domain-region) |
 | Premium Assured Workloads data boundaries, such as IL4 or FedRAMP High | Google's documentation |
@@ -68,6 +69,7 @@ If you test one of these, please open an issue with what you saw. Remove project
 `scripts/check.sh` runs on every push and pull request that changes this folder, once with the newest Google provider and once with the oldest the modules allow. It uses no credentials and creates nothing.
 
 - The module's rules for each setting, and the mistakes it must reject.
+- The alerts collect and count the right log entries, for an organization and for a folder.
 - With nothing staged, the enforced configuration equals the dry run. A rule for a project that's only staged stays in the dry run.
 - The template plans with the example values and with each use-case file.
 - The `gcloud` renderer and the Terraform module produce the same rules.

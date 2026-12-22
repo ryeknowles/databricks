@@ -36,6 +36,7 @@ echo "Testing"
 {
   for folder in modules/*/; do echo "run validate-$(basename "$folder") terraform -chdir=$folder validate -no-color"; done
   echo "run module-rules terraform -chdir=modules/databricks-vpc-sc test -no-color"
+  echo "run module-alerts terraform -chdir=modules/violation-alerts test -no-color"
   echo "run template terraform -chdir=template test -no-color -var-file=terraform.tfvars.example"
   for file in template/use-cases/*.tfvars; do
     name="$(basename "$file")"
