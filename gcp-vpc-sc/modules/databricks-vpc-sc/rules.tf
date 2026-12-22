@@ -179,3 +179,13 @@ locals {
   # A typo here would look like a clean dry run of a removal that never happened.
   unknown_staged_rules = setsubtract(var.staged.remove_rules, concat(keys(local.ingress.enforced), keys(local.egress.enforced)))
 }
+
+# Databricks' serverless page offers Any identity for the folder rule, so the module
+# allows it with allow_any_identity, but warns at every plan: the folder's projects
+# are shared across Databricks customers.
+check "serverless_folder_admits_any_identity" {
+  assert {
+    condition     = !(try(var.serverless.allow_any_identity, false) && try(var.serverless.folder_scope, null) != null)
+    error_message = "serverless.allow_any_identity with folder_scope admits any identity from the Databricks serverless folder, whose projects Databricks shares across customers: the rule limits where calls come from, not who makes them, and IAM on your resources decides who can read. Name your storage credential and workspace service accounts instead, unless you have a reason not to."
+  }
+}

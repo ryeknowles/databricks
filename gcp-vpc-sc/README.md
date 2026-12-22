@@ -34,12 +34,16 @@ You need Terraform 1.9 or later, the Access Context Manager Admin role on your G
 git clone https://github.com/ryeknowles/databricks.git
 cd databricks/gcp-vpc-sc/template
 cp terraform.tfvars.example terraform.tfvars   # then replace every value
+# Create a state bucket in a project outside the perimeter, list that project in
+# excluded_project_numbers, and uncomment the backend in main.tf to use the bucket.
 
 gcloud auth application-default login
 terraform init
 terraform plan -out=plan
 terraform apply plan
 ```
+
+Keep the state in that bucket from the first apply: rolling back runs through Terraform, and needs the state, maybe from another machine.
 
 Then use Databricks normally for a few days, [read the dry-run log](docs/deploy.md#3-read-the-dry-run-log), fix what it shows, and [enforce](docs/deploy.md#5-enforce).
 

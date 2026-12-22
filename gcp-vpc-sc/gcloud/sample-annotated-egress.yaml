@@ -29,7 +29,8 @@
     #   - method: "artifactregistry.googleapis.com/DockerRead"
 
 ## Classic compute reaching the system tables project.
-## Switch on only if the violation log shows classic compute calling this project.
+## Switch on only if the violation log shows classic compute calling this project. --system-tables-egress
+## writes this rule for you.
 # - title: "databricks-system-tables"
 #   egressFrom:
 #     identityType: "ANY_IDENTITY"

@@ -32,7 +32,7 @@ CASES = {
             "regions": ["us-central1", "europe-west3"],
             "compute_project_numbers": ["111", "222"],
             "data_project_numbers": ["333"],
-            "classic_compute": {"workspace_creation": True},
+            "classic_compute": {"workspace_creation": True, "system_tables_egress": True},
             "serverless": {
                 "folder_scope": "regional",
                 "psc_endpoints": [ENDPOINT],
@@ -43,7 +43,7 @@ CASES = {
             "audit_log_delivery": {"project_numbers": ["333"]},
         },
         "--region us-central1 --region europe-west3 --compute-project 111 --compute-project 222 --data-project 333 "
-        f"--workspace-creation --serverless-folder regional --serverless-psc-endpoint {ENDPOINT} "
+        f"--workspace-creation --system-tables-egress --serverless-folder regional --serverless-psc-endpoint {ENDPOINT} "
         f"--serverless-identity serviceAccount:{CREDENTIAL} --serverless-identity serviceAccount:{WORKSPACE} "
         "--bigquery-federation --audit-log-project 333",
     ),

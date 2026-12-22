@@ -338,6 +338,14 @@ run "rejects_serverless_without_identities" {
   }
 }
 
+run "warns_about_any_identity_from_the_folder" {
+  command         = plan
+  expect_failures = [check.serverless_folder_admits_any_identity]
+  variables {
+    serverless = { folder_scope = "all", allow_any_identity = true }
+  }
+}
+
 run "rejects_serverless_without_source" {
   command         = plan
   expect_failures = [var.serverless]

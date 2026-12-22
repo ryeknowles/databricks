@@ -94,7 +94,7 @@ Pair the perimeter with the control in the last column.
 
 The folder you admit for serverless compute holds projects that [Databricks shares across its customers](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/serverless-firewall-config). On its own, a rule for that folder says "any Databricks serverless workload", not "my workloads". IAM still decides who can read, but you've lost the second question for that path.
 
-So the module refuses a folder rule without identities unless you explicitly set `allow_any_identity`. Name your own service accounts, or use a [dedicated endpoint](serverless.md#option-b-a-dedicated-private-endpoint), or both.
+So the module refuses a folder rule without identities unless you explicitly set `allow_any_identity`, and then warns at every plan. Databricks' page offers **Any identity** for this rule, which is why the setting exists. Name your own service accounts, or use a [dedicated endpoint](serverless.md#option-b-a-dedicated-private-endpoint), or both.
 
 ## Dry run and enforced
 

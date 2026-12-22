@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path, PureWindowsPath
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -265,6 +266,30 @@ class MergeWithExistingPerimeter(unittest.TestCase):
         self.assertIn("perimeters update shared", out)
         self.assertIn("before-ingress.yaml", out)
 
+    def test_undo_restores_projects_services_and_access_levels(self):
+        # dry-run enforce copies them from the dry run too.
+        perimeter = self.perimeter(resources=["projects/1", "projects/3", "projects/5"])
+        perimeter["status"].update(resources=["projects/1", "projects/3"], accessLevels=["accessPolicies/42/accessLevels/office"])
+        undo = self.render(perimeter)[0].split("To undo after enforcing")[1]
+        self.assertIn("--set-resources=projects/1,projects/3", undo)
+        self.assertIn("--set-restricted-services=storage.googleapis.com", undo)
+        self.assertIn("--set-access-levels=accessPolicies/42/accessLevels/office", undo)
+        self.assertNotIn("VPC accessible services differ", undo)
+        perimeter["spec"]["vpcAccessibleServices"] = {"enableRestriction": True, "allowedServices": ["RESTRICTED-SERVICES"]}
+        del perimeter["status"]["accessLevels"]
+        undo = self.render(perimeter)[0].split("To undo after enforcing")[1]
+        self.assertIn("--clear-access-levels", undo)
+        self.assertIn("VPC accessible services differ", undo)
+        self.assertNotIn("also holds", undo)
+        perimeter["status"]["resources"].append("folders/7")
+        self.assertIn("The enforced configuration also holds folders/7", self.render(perimeter)[0])
+
+    def test_storage_advice_fits_the_merge_path(self):
+        out, _ = self.render(self.perimeter(services=("bigquery.googleapis.com",)))
+        self.assertIn("doesn't protect storage.googleapis.com", out)
+        self.assertIn("rerun with --merge-with", out)
+        self.assertNotIn("--restricted-service storage.googleapis.com added", out)
+
     def test_merged_yaml_reads_back_unchanged(self):
         needs(yaml, "PyYAML isn't installed")
         perimeter = self.perimeter(extra=[{"title": "flags", "ingressFrom": {"identityType": "ANY_IDENTITY", "sources": []}, "ingressTo": {"resources": ["*"], "operations": [{"serviceName": "*"}], "x": {}}}])
@@ -456,6 +481,14 @@ class AnnotatedRules(unittest.TestCase):
                                      "--out", folder], capture_output=True, text=True)
         self.assertNotIn("doesn't protect storage.googleapis.com", result.stdout)
 
+    def test_principal_identities_take_labels(self):
+        principal = "principal://iam.googleapis.com/locations/global/workforcePools/pool/subject/ana"
+        args = render_gcloud.parse_args(["--region", "us-east4", "--compute-project", "111", "--serverless-folder", "all",
+                                         "--serverless-identity", principal, "--annotate", "--label", f"{principal}=workforce user"])
+        ingress, _ = render_gcloud.build_annotated(args, set(render_gcloud.SERVICES))
+        self.assertIn(f'"{principal}"  # workforce user', render_gcloud.annotated_yaml(ingress, args))
+        self.assertEqual(args.used_labels, {principal})
+
     def test_a_label_that_matches_nothing_is_reported(self):
         with tempfile.TemporaryDirectory() as folder:
             result = subprocess.run([sys.executable, str(ROOT / "scripts" / "render_gcloud.py"), *self.CASES["serverless_only"].split(), "--annotate",
@@ -483,6 +516,44 @@ class AnnotatedRules(unittest.TestCase):
         self.assertIn("## Databricks' control plane", text)
 
 
+class RenderWarnings(unittest.TestCase):
+    def run_render(self, flags):
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run([sys.executable, str(ROOT / "scripts" / "render_gcloud.py"), *flags.split(), "--out", folder],
+                                    capture_output=True, text=True)
+            egress = Path(folder, "egress.yaml").read_text(encoding="utf-8") if result.returncode == 0 else ""
+        return result, egress
+
+    def test_placeholders_and_the_check_step(self):
+        result, _ = self.run_render("--region us-central1 --compute-project 1 --serverless-folder all "
+                                    "--serverless-identity serviceAccount:CREDENTIAL@uc-uscentral1.iam.gserviceaccount.com")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("holds CREDENTIAL, which looks like a placeholder", result.stdout)
+        self.assertIn("python scripts/check_rules.py", result.stdout)
+        clean, _ = self.run_render("--region us-central1 --compute-project 1 --serverless-folder all "
+                                   "--serverless-identity serviceAccount:db-uc-credential-x@uc-uscentral1.iam.gserviceaccount.com")
+        self.assertNotIn("placeholder", clean.stdout)
+
+    def test_any_identity_from_the_folder_warns(self):
+        result, _ = self.run_render("--region us-west4 --compute-project 1 --no-classic --serverless-folder all --any-serverless-identity")
+        self.assertIn("admits any identity from the serverless folder", result.stdout)
+        endpoint, _ = self.run_render("--region us-west4 --compute-project 1 --no-classic --any-serverless-identity "
+                                      "--serverless-psc-endpoint projects/p/global/forwardingRules/r")
+        self.assertNotIn("admits any identity", endpoint.stdout)
+
+    def test_system_tables_egress(self):
+        result, egress = self.run_render("--region us-central1 --compute-project 1 --system-tables-egress")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('"databricks-system-tables"', egress)
+        plain, egress = self.run_render("--region us-central1 --compute-project 1")
+        self.assertNotIn("databricks-system-tables", egress)
+        refused, _ = self.run_render("--region us-central1 --compute-project 1 --no-classic --system-tables-egress")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("--system-tables-egress is for classic compute", refused.stderr)
+        _, annotated = self.run_render("--region us-central1 --compute-project 1 --system-tables-egress --annotate")
+        self.assertEqual(annotated.count('"databricks-system-tables"'), 1, "an active rule, with no switch-on copy")
+
+
 class CheckRules(unittest.TestCase):
     def test_uncomment_keeps_notes(self):
         text = "## note\n- a: 1\n## when to switch on\n# - b: 2\n#   c: 3  # inline\n"
@@ -500,6 +571,22 @@ class CheckRules(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(check_rules.main([str(path), "--no-gcloud"]), 1)
         self.assertIn("isn't a list of ingress or egress rules", out.getvalue())
+
+    @unittest.skipIf(os.name == "nt", "a planted gcloud here is a shell script")
+    def test_a_gcloud_in_the_current_folder_doesnt_run(self):
+        # An empty entry in PATH means the current folder, where the rule files are.
+        with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
+            marker = Path(folder, "ran")
+            planted = Path(folder, "gcloud")
+            planted.write_text(f"#!/bin/sh\ntouch {shlex.quote(str(marker))}\n", encoding="utf-8")
+            planted.chmod(0o755)
+            stack.callback(os.chdir, os.getcwd())
+            os.chdir(folder)
+            stack.enter_context(mock.patch.dict(os.environ, {"PATH": os.pathsep + "." + os.pathsep + os.environ.get("PATH", "")}))
+            found = check_rules.find_gcloud()
+            check_rules.gcloud_python()
+            self.assertFalse(marker.exists(), "the planted gcloud ran")
+            self.assertNotEqual(found and Path(found).resolve().parent, Path(folder).resolve())
 
     def test_a_file_it_cant_read_fails_and_the_rest_are_checked(self):
         with tempfile.TemporaryDirectory() as folder:

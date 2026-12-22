@@ -72,7 +72,7 @@ print(json.dumps(results))
 # What the parser keeps from the environment: enough for gcloud's modules to import and
 # find their configuration, and nothing else.
 KEEP = {"PATH", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "SYSTEMDRIVE", "TEMP", "TMP", "TMPDIR",
-        "LANG", "LC_ALL", "LC_CTYPE", "CLOUDSDK_CONFIG"}
+        "LANG", "LC_ALL", "LC_CTYPE", "CLOUDSDK_CONFIG", "CLOUDSDK_PYTHON"}
 
 # Written by --annotate, or used in this folder's docs.
 PLACEHOLDERS = {"AUDIT_LOG_BUCKET_PROJECT_NUMBER", "BIGQUERY_CONNECTION_ACCOUNT", "PROJECT_ID", "POLICY_NUMBER", "CREDENTIAL", "WORKSPACE_ID"}
@@ -84,15 +84,34 @@ def gcloud_in_current_folder(gcloud):
     return os.name == "nt" and Path(gcloud).resolve().parent == Path.cwd().resolve()
 
 
-def gcloud_python():
-    """(python, the folders that hold gcloud's modules), or None."""
-    gcloud = shutil.which("gcloud")
+def find_gcloud():
+    """The gcloud on the search path, as an absolute path, or None. An empty or relative
+    entry in PATH is looked up from the current folder, where a file named gcloud could
+    sit next to the rule files, so those entries are skipped."""
+    path = os.pathsep.join(p for p in os.environ.get("PATH", "").split(os.pathsep) if p and os.path.isabs(p))
+    gcloud = shutil.which("gcloud", path=path)
     if not gcloud or gcloud_in_current_folder(gcloud):
         return None
-    info = subprocess.run([gcloud, "info", "--format=json"], capture_output=True, text=True)
+    return gcloud
+
+
+def minimal_environment():
+    return {name: value for name, value in os.environ.items() if name in KEEP} | {"CLOUDSDK_CORE_DISABLE_PROMPTS": "1"}
+
+
+def gcloud_python():
+    """(python, the folders that hold gcloud's modules), or None."""
+    gcloud = find_gcloud()
+    if not gcloud:
+        return None
+    with tempfile.TemporaryDirectory() as empty:
+        info = subprocess.run([gcloud, "info", "--format=json"], capture_output=True, text=True, env=minimal_environment(), cwd=empty)
     if info.returncode:
         return None
-    data = json.loads(info.stdout)
+    try:
+        data = json.loads(info.stdout)
+    except ValueError:
+        return None
     root, python = data.get("installation", {}).get("sdk_root"), data.get("basic", {}).get("python_location")
     if not root or not python:
         return None
@@ -104,7 +123,7 @@ def parse_with_gcloud(runtime, items):
     """items: [(direction, path)]. Returns one result per item."""
     python, paths = runtime
     items = [(kind, str(Path(path).resolve())) for kind, path in items]
-    env = {name: value for name, value in os.environ.items() if name in KEEP} | {"CLOUDSDK_CORE_DISABLE_PROMPTS": "1"}
+    env = minimal_environment()
     # -I leaves the current folder and PYTHON* variables out of the module search, and the
     # parser runs in an empty folder, so a json.py or similar next to the rule files can't
     # run in place of a module. gcloud's own folders go in through argv.

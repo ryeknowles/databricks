@@ -122,7 +122,7 @@ In a December 2026 test, the dry run logged none of the requests that serverless
 So test the serverless rule enforced, on something nobody else uses:
 
 1. Create a test project with a bucket. In Databricks, add an external location for the bucket, with one of the storage credentials the rule names.
-2. Put a perimeter around only that project, with the same serverless rule, and enforce it. The module does this with the test project in `data_project_numbers` and `enforce = true`.
+2. Put a perimeter around only that project, with the same serverless rule, and enforce it. Keep it apart from the real one: a project can be in only one regular perimeter, and the template manages one perimeter per state. With Terraform, use a second copy of `template/` with its own state, `access_policy_id` set to your policy's number (left null, the copy tries to create a second policy for the organization), `perimeter_name = "serverless_test"`, `compute_project_numbers = []`, the test project as its only `data_project_numbers`, `alert_emails = null` and `enforce = true`. With gcloud, generate the files with `--name serverless_test --data-project TEST_PROJECT_NUMBER`, your `--region` and the same serverless flags, then run the printed commands through `dry-run enforce`.
 3. Read and write a table on the bucket from a serverless SQL warehouse, a serverless notebook and a serverless job. Then read the [denial log](deploy.md#3-read-the-dry-run-log): enforced denials appear within minutes.
 4. When it passes, put the same rule in the real perimeter before you enforce it.
 

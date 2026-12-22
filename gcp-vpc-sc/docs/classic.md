@@ -78,7 +78,7 @@ It affects every VM in those projects, not only clusters. Add it to a working pe
 
 - **Creating a workspace is different.** It also needs the us-central1 control plane, whatever your region. See [Creating workspaces inside the perimeter](use-cases.md#creating-workspaces-inside-the-perimeter).
 - **Custom containers and packages.** If clusters pull images or packages from Artifact Registry, and you protect `artifactregistry.googleapis.com`, the registry's project must be inside, or have an egress rule. PyPI and Maven aren't Google APIs, so the perimeter doesn't affect them; your firewall does.
-- **System tables.** In a live us-central1 test, classic compute needed no rule for them. If your dry-run log shows egress to the system tables project, set `classic_compute.system_tables_egress = true`.
+- **System tables.** In a live us-central1 test, classic compute needed no rule for them. If your dry-run log shows egress to the system tables project, set `classic_compute.system_tables_egress = true`, or with gcloud add `--system-tables-egress`.
 - **Classic-only workspaces still run serverless jobs in the background.** Read [this](serverless.md#serverless-runs-even-if-you-only-use-classic) before you decide that you don't need serverless rules.
 
 ## If you need to widen it

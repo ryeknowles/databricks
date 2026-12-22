@@ -182,6 +182,13 @@ def build_all(args):
                 "operations": operations({"compute.googleapis.com": ["InstancesService.BulkInsert"], "storage.googleapis.com": ["*"]}),
             },
         })
+    tables = numbers("system_tables_projects")
+    if args.compute_project and args.classic and args.system_tables_egress and tables:
+        egress.append({
+            "title": "databricks-system-tables",
+            "egressFrom": {"identityType": "ANY_IDENTITY"},
+            "egressTo": {"resources": [f"projects/{p}" for p in tables], "operations": operations({"storage.googleapis.com": ["*"]})},
+        })
     return ingress, egress
 
 
@@ -285,10 +292,11 @@ def build_annotated(args, restricted):
                                 "Switch on only if Databricks delivers audit logs to a bucket in the perimeter, and replace the project. "
                                 "--audit-log-project writes this rule for you."))
     tables = unique(n for r in regions for n in r["system_tables_projects"])
-    if args.compute_project and args.classic and tables:
+    if args.compute_project and args.classic and tables and not args.system_tables_egress:
         egress.append(SwitchOn({"title": "databricks-system-tables", "egressFrom": {"identityType": "ANY_IDENTITY"},
                                 "egressTo": {"resources": [f"projects/{n}" for n in tables], "operations": [operation("storage.googleapis.com")]}},
-                               "Switch on only if the violation log shows classic compute calling this project."))
+                               "Switch on only if the violation log shows classic compute calling this project. "
+                               "--system-tables-egress writes this rule for you."))
     return ingress, egress
 
 
@@ -410,7 +418,7 @@ def annotated_yaml(rules, args, titles=None):
         if note:
             lines += textwrap.wrap(note, width=110, initial_indent=" " * column + "## ", subsequent_indent=" " * column + "## ")
         if titles is None or title in titles:
-            value = re.search(r'"((?:projects|folders)/\w+|(?:serviceAccount|user|group):[^"]+|//compute\.googleapis\.com/[^"]+)"', text)
+            value = re.search(r'"((?:projects|folders)/\w+|(?:serviceAccount|user|group):[^"]+|principal(?:Set)?://[^"]+|//compute\.googleapis\.com/[^"]+)"', text)
             if value and (comment := describe(value.group(1), title, args)):
                 text = f"{text}  # {comment}"
         lines.append(text if column is None else " " * column + "# " + text[column:])
@@ -490,16 +498,22 @@ def merge(existing, ours):
     return [r for r in existing if r.get("title") not in titles] + ours
 
 
-def storage_warning(restricted, annotated=False):
+def storage_warning(restricted, annotated=False, merged=False):
     """The warning for a perimeter that doesn't restrict Cloud Storage, or None. The module refuses one."""
     if "storage.googleapis.com" in restricted:
         return None
+    if annotated:
+        then = "Switch them on in the same change that restricts it, in the dry run first."
+    elif merged:
+        then = ("Restrict it in the same change as the Cloud Storage rules, in the dry run first: "
+                "have the owner add it to the perimeter's dry run, export the perimeter again and rerun with --merge-with.")
+    else:
+        then = ("Restrict it in the same change as the Cloud Storage rules, in the dry run first: "
+                "rerun with --restricted-service storage.googleapis.com added.")
     return ("The perimeter doesn't protect storage.googleapis.com, so the Cloud Storage rules were "
             + ("written as entries to switch on later." if annotated else "left out.")
             + " Without it, the perimeter doesn't protect the Cloud Storage buckets in its projects, such as the workspace bucket"
-            " and Unity Catalog data stored there. "
-            + ("Switch them on in the same change that restricts it, in the dry run first." if annotated else
-               "Restrict it in the same change as the Cloud Storage rules, in the dry run first: rerun the script with it restricted."))
+            " and Unity Catalog data stored there. " + then)
 
 
 def merge_warnings(config, ingress, egress, annotated=False):
@@ -512,7 +526,7 @@ def merge_warnings(config, ingress, egress, annotated=False):
                      "gcloud access-context-manager lookup-configured-perimeter --resource=PROJECT. If one isn't covered, agree" if folders else "Agree")
         warnings.append(f"Not listed in the perimeter's resources: {', '.join(missing)}. {inherited} with the owner to add {'it' if folders else 'them'}, for example with "
                         f"--add-resources={'PROJECT' if folders else ','.join(missing)} on the dry-run update.")
-    if warning := storage_warning(config.get("restrictedServices", []), annotated):
+    if warning := storage_warning(config.get("restrictedServices", []), annotated, merged=True):
         warnings.append(warning)
     titles = {r["title"] for r in ingress + egress}
     older = [r["title"] for r in config.get("ingressPolicies", []) + config.get("egressPolicies", [])
@@ -522,13 +536,33 @@ def merge_warnings(config, ingress, egress, annotated=False):
     return warnings
 
 
-def merge_commands(perimeter, has_dry_run, out, ingress, egress):
+def restore_flags(enforced):
+    """Flags that put back the enforced projects, restricted services and access levels.
+    dry-run enforce copies these from the dry run too, so undoing only the rules isn't enough."""
+    flags = []
+    for field, flag in (("resources", "resources"), ("restrictedServices", "restricted-services"), ("accessLevels", "access-levels")):
+        values = enforced.get(field) or []
+        flags.append(f"  --set-{flag}={shlex.quote(','.join(values))}" if values else f"  --clear-{flag}")
+    return flags
+
+
+def merge_commands(perimeter, has_dry_run, out, ingress, egress, config=None):
     _, policy, _, name = perimeter["name"].split("/")
     enforced = perimeter.get("status") or {}
+    config = enforced if config is None else config
     update = rule_flags("set", ingress, egress, out)
     if perimeter.get("etag"):
         update.append(f"  --etag={perimeter['etag']}")
     undo = rule_flags("set", enforced.get("ingressPolicies"), enforced.get("egressPolicies"), out, ("before-ingress.yaml", "before-egress.yaml"))
+    undo += restore_flags(enforced)
+    vpc_note = ("\n\nThe dry run's VPC accessible services differ from the enforced ones, and this command\n"
+                "doesn't put those back: note the enforced setting from your export first, and put it\n"
+                "back with --set-vpc-accessible-services."
+                if (config.get("vpcAccessibleServices") or {}) != (enforced.get("vpcAccessibleServices") or {}) else "")
+    if others := [r for r in enforced.get("resources") or [] if not r.startswith("projects/")]:
+        vpc_note += ("\n\nThe enforced configuration also holds " + ", ".join(others) + ". gcloud's help for --set-resources\n"
+                     "describes projects; if it refuses these, leave out --set-resources and put the projects\n"
+                     "back with --add-resources and --remove-resources.")
     etag_note = ("\n   The etag makes the update fail if anything in the access policy changed after\n   your export, in any perimeter. If it fails, export again and rerun this script." if perimeter.get("etag") else "")
     start = ("" if has_dry_run else
              "The perimeter has no separate dry run yet, so gcloud creates one from its\n   enforced configuration plus these files. ")
@@ -552,13 +586,14 @@ gcloud access-context-manager perimeters dry-run update {name} \\
 gcloud access-context-manager perimeters dry-run describe {name} --policy={policy}
 gcloud access-context-manager perimeters dry-run enforce {name} --policy={policy}
 
-To undo after enforcing, put back the enforced rules from your export, which are
-in before-ingress.yaml and before-egress.yaml. This also undoes anything the owner
-changed after the export:
+To undo after enforcing, put back the enforced configuration from your export: the
+rules in before-ingress.yaml and before-egress.yaml, and its projects, restricted
+services and access levels. This also undoes anything the owner changed after the
+export:
 
 gcloud access-context-manager perimeters update {name} \\
   --policy={policy} \\
-{CONTINUE.join(undo)}
+{CONTINUE.join(undo)}{vpc_note}
 """
 
 
@@ -575,6 +610,8 @@ def parse_args(argv=None):
     parser.add_argument("--any-serverless-identity", action="store_true", help="don't limit serverless access to named identities")
     parser.add_argument("--bigquery-federation", action="store_true", help="also admit the control plane and serverless compute to BigQuery")
     parser.add_argument("--audit-log-project", action="append", default=[], metavar="NUMBER", help="perimeter project with the audit log bucket")
+    parser.add_argument("--system-tables-egress", action="store_true",
+                        help="let classic compute reach Databricks' system tables project; only if the dry-run log shows it's needed")
     parser.add_argument("--annotate", action="store_true",
                         help="comment the files: what each project, folder and account is, and entries to switch on later")
     parser.add_argument("--restricted-service", action="append", default=[], metavar="SERVICE",
@@ -613,6 +650,8 @@ def parse_args(argv=None):
             parser.error(f"{service!r} isn't a service name, for example storage.googleapis.com")
     if args.restricted_service and args.merge_with:
         parser.error("--merge-with reads the restricted services from the export; leave out --restricted-service")
+    if args.system_tables_egress and not (args.classic and args.compute_project):
+        parser.error("--system-tables-egress is for classic compute: it needs a --compute-project, without --no-classic")
     if args.label and not args.annotate:
         parser.error("--label needs --annotate")
     args.labels, args.used_labels = {}, set()
@@ -653,7 +692,6 @@ its own, don't apply them as they are: gcloud's --set-ingress-policies and
 perimeter's lists, or rerun with --merge-with and the export
 (gcloud access-context-manager perimeters describe NAME --policy=POLICY --format=json).
 For a new perimeter that restricts only the services you named, the commands follow.
-Check the files first with: python scripts/check_rules.py {files}
 """
 
 
@@ -696,18 +734,27 @@ def main():
         if annotated and name in texts:
             extra = f", {count_switch_ons(annotated[0] if name == 'ingress.yaml' else annotated[1])} entries to switch on later"
         print(f"Wrote {args.out / name}: {len(rules)} rules{extra}")
+    for value in args.serverless_identity + args.serverless_psc_endpoint:
+        if left := re.findall(r"[A-Z][A-Z0-9_]{3,}", value):
+            print(f"Warning: {value} holds {', '.join(left)}, which looks like a placeholder. Replace it with your own value and run the script again.")
+    if args.any_serverless_identity and args.serverless_folder:
+        print("Warning: --any-serverless-identity admits any identity from the serverless folder, whose projects Databricks shares "
+              "across customers: the rule limits where calls come from, not who makes them, and IAM on your resources decides who can read. "
+              "Name your storage credential and workspace service "
+              "accounts with --serverless-identity instead, unless you have a reason not to.")
     for value in args.labels:
         if value not in args.used_labels:
             print(f"Warning: --label {value} matches nothing in Databricks' rules, so it wasn't used. Give a project number, "
                   "or an account with its prefix as it appears in the files, such as serviceAccount:NAME@PROJECT.iam.gserviceaccount.com.")
+    print(f"\nCheck the files before you apply them: python scripts/check_rules.py {shell_path(args.out / 'ingress.yaml')} {shell_path(args.out / 'egress.yaml')}")
     if args.merge_with:
         for warning in warnings:
             print(f"Warning: {warning}")
-        print(merge_commands(perimeter, has_dry_run, args.out, ingress, egress))
+        print(merge_commands(perimeter, has_dry_run, args.out, ingress, egress, config))
     elif args.restricted_service:
         if warning := storage_warning(restricted, bool(annotated)):
             print(f"Warning: {warning}")
-        print(EXISTING_NOTE.format(files=" ".join(shell_path(args.out / n) for n in ("ingress.yaml", "egress.yaml"))))
+        print(EXISTING_NOTE)
         print(commands(args, args.out, ingress, egress, restricted))
     else:
         print(commands(args, args.out, ingress, egress))

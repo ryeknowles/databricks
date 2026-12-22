@@ -24,7 +24,7 @@ variable "name" {
 }
 
 variable "existing_perimeter" {
-  description = "Short name of a perimeter that someone else manages, in the same access policy. The module then adds its rules to that perimeter, one resource per rule, and creates no perimeter: the projects and protected services stay as the owner set them. Set restricted_services to the services that perimeter protects. The perimeter must already have its own dry run (useExplicitDryRunSpec). Null creates a perimeter named after var.name."
+  description = "Short name of a perimeter that someone else manages, in the same access policy. The module then adds its rules to that perimeter, one resource per rule, and creates no perimeter: the projects and protected services stay as the owner set them. Set restricted_services to the services that perimeter protects. The perimeter must already have its own dry run (useExplicitDryRunSpec). Apply from one place at a time: some provider versions update an enforced rule by rewriting the perimeter's whole rule list without an etag (egress rules up to at least 8.12, ingress rules before 8.3), so a change someone else makes to that perimeter at the same moment can be lost. Null creates a perimeter named after var.name."
   type        = string
   default     = null
 
@@ -191,7 +191,7 @@ variable "serverless" {
     condition = var.serverless == null ? true : var.serverless.allow_any_identity != (length(concat(
       var.serverless.storage_credential_service_accounts, var.serverless.workspace_service_accounts, var.serverless.other_identities,
     )) > 0)
-    error_message = "serverless needs identities, or allow_any_identity = true, but not both. The serverless folder holds projects shared across Databricks customers, so list your service accounts. With only psc_endpoints, allow_any_identity = true is an option."
+    error_message = "serverless needs identities, or allow_any_identity = true, but not both. The serverless folder holds projects shared across Databricks customers, so list your service accounts. allow_any_identity suits a dedicated endpoint; with folder_scope the rule doesn't limit who calls, and every plan warns about it."
   }
 
   validation {
