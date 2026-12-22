@@ -12,7 +12,9 @@ direction and other side, with the likely cause. It suggests where to look;
 whether a caller should have access is still your decision.
 
 Exits 2 if the input is empty: gcloud prints [] when it finds nothing, so an
-empty file means that the export failed, not that the log is clean.
+empty file means that the export failed, not that the log is clean. [] isn't
+proof either, because gcloud can print it, without an error, when you aren't
+allowed to read the log. docs/deploy.md has a check for that.
 """
 
 import argparse
@@ -143,7 +145,7 @@ def main():
     for v in flatten(entries):
         groups[(v["mode"], v["perimeter"], v["direction"], v["principal"], v["service"], v["reason"], v["source"], v["target"])].append(v)
     if not groups:
-        print(f"No VPC Service Controls denials in {len(entries)} log entries." + ("" if entries else " Check that the export covered the right project and days."))
+        print(f"No VPC Service Controls denials in {len(entries)} log entries." + ("" if entries else " Check that you can read this log at all (docs/deploy.md, step 3): without permission, gcloud can return an empty list and no error. Check the project and days too."))
         return 0
 
     print(f"{count(len(groups), 'group', 'groups')} of denials in {count(len(entries), 'log entry', 'log entries')}, largest first.")

@@ -54,7 +54,7 @@ On 2026-12-18, the template and module were applied to a test organization. The 
 | Regions other than us-central1 and us-east4 | Databricks' list of project numbers |
 | Customer-managed keys in another project | Google's rules. A rule like this was in place in the live perimeter, but we didn't confirm which identities use it |
 | Two perimeters, Cloud Fetch, audit log delivery, sharing | Documentation |
-| Rolling back a perimeter whose rules name a deleted account | [Google's documentation](https://docs.cloud.google.com/vpc-service-controls/docs/supported-identities). The API call has the update mask that `gcloud --clear-resources` sends |
+| Rolling back a perimeter whose rules name a deleted account | [Google's documentation](https://docs.cloud.google.com/vpc-service-controls/docs/supported-identities). The API call has the update mask that `gcloud --clear-resources` sends. The live API accepted a read with the same address and Preview parameter |
 | Projects that are in a perimeter through a folder | Google's documentation |
 | The alert for perimeter changes | Google's [audit log documentation](https://docs.cloud.google.com/access-context-manager/docs/audit-logging). It has the same parts as the denial alert, which was tested |
 | `classic_compute.workspace_creation` | Documentation. The test above created a workspace with the us-central1 projects already admitted |

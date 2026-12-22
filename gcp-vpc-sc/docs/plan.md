@@ -107,6 +107,8 @@ The dry run finds the rest.
 |---|---|---|
 | Create perimeters and access levels | Access Context Manager Admin (`roles/accesscontextmanager.policyAdmin`) | The organization. Organization Administrator (`roles/resourcemanager.organizationAdmin`) doesn't include it |
 | Use the admin project for API quota | Service Usage Consumer (`roles/serviceusage.serviceUsageConsumer`) | The admin project |
+| Read denials | Logs Viewer (`roles/logging.viewer`). The two administrator roles above don't include it | Each project in the perimeter |
+| Read them from the log bucket (optional) | Logs View Accessor (`roles/logging.viewAccessor`) | The admin project |
 | Collect denials (optional) | Logs Configuration Writer (`roles/logging.configWriter`) | The organization |
 | Create the log bucket and alert (optional) | Logs Configuration Writer, Monitoring Editor, Project IAM Admin | The admin project |
 | Create a serverless endpoint (option B) | Databricks account admin | The Databricks account |

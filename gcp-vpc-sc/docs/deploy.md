@@ -88,6 +88,14 @@ In testing, entries appeared one to two minutes after the request. During a new 
 
 The script groups the entries and says what each is likely to be. An empty file is an error, not a clean result: `gcloud` writes `[]` when it finds nothing.
 
+**Don't trust an empty result until you've checked that you can read the log.** In a December 2026 test, an account without permission to read an organization's logs got `[]`, with no error. Ask for something that must be there, with the same `--project`:
+
+```bash
+gcloud logging read 'logName:"cloudaudit.googleapis.com%2Factivity"' --project=PROJECT_ID --freshness=30d --limit=1
+```
+
+If that's empty too, in a project that someone changed in the last month, you probably lack the [role to read logs](plan.md#3-get-access). For the log bucket, add its `--bucket`, `--location` and `--view`, and leave out the filter.
+
 ```text
 1 group of denials in 1 log entry, largest first.
 
@@ -116,7 +124,7 @@ Apply, wait, and go back to step 3.
 
 **You're ready to enforce when:**
 
-- [ ] The log shows no unexplained denials across a full business cycle.
+- [ ] The log shows no unexplained denials across a full business cycle, read by someone who [can see its entries](#3-read-the-dry-run-log).
 - [ ] Every test in step 3 ran after the last rule change.
 - [ ] The serverless rule passed an [enforced test](serverless.md#test-serverless-rules-enforced): the dry run may not show serverless gaps.
 - [ ] At least two administrators are covered by an access level, and have checked it from where they work.

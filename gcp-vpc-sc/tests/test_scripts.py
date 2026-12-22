@@ -78,6 +78,12 @@ class SummarizeViolations(unittest.TestCase):
         self.assertIn("databricks (policy 42)", text)
         self.assertIn("other_team (policy 42)", text)
 
+    def test_empty_list_isnt_proof(self):
+        # gcloud can print [] when you aren't allowed to read the log.
+        result = summarize([], "--fail-if-any")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Check that you can read this log at all", result.stdout.decode())
+
     def test_ignores_perimeter_changes(self):
         # The log bucket holds these too.
         change = {"timestamp": "2026-01-01T00:00:00Z", "protoPayload": {
