@@ -128,17 +128,30 @@ The account needs the BigQuery User role in the job's project.
 
 **Add:** [`use-cases/cmek-in-another-project.tfvars`](../template/use-cases/cmek-in-another-project.tfvars)
 
-The rule starts with `ANY_IDENTITY`, limited to one project and one API, because a caller you miss means buckets or disks that can't be read. The callers are typically Google's own service agents: Cloud Storage's [encrypts and decrypts](https://docs.cloud.google.com/storage/docs/encryption/customer-managed-keys) the objects in your buckets. Since December 2026, one entry can name every service agent of a project:
+The rule starts with `ANY_IDENTITY`, limited to one project and one API, because a caller you miss means buckets or disks that can't be read. In [our test](../TESTING.md#tested-live), every caller was one of Google's own service agents, and none was a Databricks account:
+
+| Service agent | Uses the key for |
+|---|---|
+| Cloud Storage | The workspace buckets |
+| Compute Engine | The disks of cluster VMs |
+| BigQuery | Datasets with their own customer-managed key |
+
+Since December 2026, one entry can name every service agent of a project:
 
 ```hcl
 identities = ["principalSet://cloudresourcemanager.googleapis.com/projects/222222222222/type/ServiceAgent"]
 ```
 
-Use the number of the project with the encrypted buckets or disks, not the key's. [Try it in the dry run first](operate.md#name-the-callers-of-a-broad-rule), which shows any caller it misses. We haven't tested it live.
+Use the number of the project with the encrypted buckets, disks or datasets, not the key's, and add an entry for each such project. [Try it in the dry run first](operate.md#name-the-callers-of-a-broad-rule), which shows any caller it misses. We tested it in the dry run, not enforced.
 
 If the key project can be inside the perimeter, you don't need the rule.
 
-**Check:** start a cluster, write a table, and upload a file to the workspace.
+**Check:** start a cluster, write a table, and upload a file to the workspace. To see that the cluster's disks use your key, list them while it runs, because the log entry that creates the VM doesn't show the key:
+
+```bash
+gcloud compute disks list --project=COMPUTE_PROJECT_ID \
+  --format='table(name,sizeGb,diskEncryptionKey.kmsKeyName)'
+```
 
 ## Audit log delivery
 

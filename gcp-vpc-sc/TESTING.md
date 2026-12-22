@@ -17,6 +17,8 @@ In an enforced perimeter around a us-central1 workspace on classic compute, betw
 | Background maintenance without a serverless rule | Refused at the workspace bucket, as described in [Serverless compute](docs/serverless.md#serverless-runs-even-if-you-only-use-classic) |
 | Network Connectivity Center spoke across the perimeter | Refused until an egress rule for `NetworksService.Get` was added |
 | Egress to a project in another organization | Refused, with no entry in our logs |
+| Who uses customer-managed keys in another project | With the `ANY_IDENTITY` rule out of the dry run, a job on a new cluster, which also wrote to BigQuery, logged three callers, all Google's service agents for the workspace's project: Cloud Storage, Compute Engine (disks) and BigQuery (its dataset had a key too). No Databricks account called |
+| Naming those service agents as one set, **in the dry run** | The entries stopped about a minute after the change. Nothing more was logged for reads of encrypted files or a second run of the same job, whose disks were encrypted with the key |
 | Denials in a log bucket outside the perimeter, and the alert | Work |
 
 That perimeter used **one** control plane rule that covered every project, every API and the audit log delivery projects, as in Databricks' example.
@@ -52,11 +54,10 @@ On 2026-12-18, the template and module were applied to a test organization. The 
 | Dropping Compute Engine for serverless-only workspaces | Our narrowing |
 | Dedicated endpoints for serverless | [Databricks' documentation](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/pl-google-apis) and the Terraform provider's |
 | Regions other than us-central1 and us-east4 | Databricks' list of project numbers |
-| Customer-managed keys in another project | Google's rules. A rule like this was in place in the live perimeter, but we didn't confirm which identities use it |
 | Two perimeters, Cloud Fetch, audit log delivery, sharing | Documentation |
 | Rolling back a perimeter whose rules name a deleted account | [Google's documentation](https://docs.cloud.google.com/vpc-service-controls/docs/supported-identities). The API call has the update mask that `gcloud --clear-resources` sends. The live API accepted a read with the same address and Preview parameter |
 | Folders as members of the perimeter, and projects that are in one through a folder | [Google's documentation](https://docs.cloud.google.com/vpc-service-controls/docs/folder-membership). The Google provider's documentation lists folders too; older versions don't mention them, but none checks the format |
-| Naming Google's service agents, instead of any identity, in the rule for keys | Google's [supported identities](https://docs.cloud.google.com/vpc-service-controls/docs/supported-identities). Which service agents call Cloud KMS for a workspace isn't confirmed |
+| Enforcing the rule for keys with Google's service agents named, instead of any identity | The dry run above, and Google's [supported identities](https://docs.cloud.google.com/vpc-service-controls/docs/supported-identities) |
 | Naming the account that signs Cloud Fetch's URLs | [Google's statement](https://cloud.google.com/vpc-service-controls/docs/supported-products#table_storage) that the signer's credentials are what's checked. Databricks doesn't document which account signs |
 | BigQuery jobs with two perimeters, including the example's `bigquery_jobs` | Google's rule on job projects, and Databricks' pages on where jobs run |
 | The example pipeline rule's list of APIs and bucket methods | The calls in the Google provider's source for buckets, and Google's [list of methods](https://docs.cloud.google.com/vpc-service-controls/docs/supported-method-restrictions). The pipeline tested above was admitted to every API |

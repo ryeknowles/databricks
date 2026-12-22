@@ -86,7 +86,7 @@ Some rules start broad because you can't know the callers in advance: `ANY_IDENT
    }
    ```
 
-4. Do the same things again. When they no longer show up in the log, and nothing new has for a few days, delete the broad rule, empty `staged`, and apply.
+4. Do the same things again. A change can take up to 30 minutes to work, so if the callers still show up right after you apply, wait and repeat. When they no longer show up in the log, and nothing new has for a few days, delete the broad rule, empty `staged`, and apply.
 
 If you have a dev perimeter, enforce the change there first.
 
