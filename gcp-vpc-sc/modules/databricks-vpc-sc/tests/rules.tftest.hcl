@@ -252,6 +252,56 @@ run "staged_changes_reach_only_the_dry_run" {
   }
 }
 
+run "rule_for_a_staged_project_stays_in_the_dry_run" {
+  command = plan
+  variables {
+    enforce = true
+    staged  = { data_project_numbers = ["444444444444"] }
+    ingress_rules = {
+      "only-staged" = {
+        identities      = ["group:analysts@example.com"]
+        from_anywhere   = true
+        project_numbers = ["444444444444"]
+        services        = { "storage.googleapis.com" = ["*"] }
+      }
+      "both" = {
+        identities      = ["group:analysts@example.com"]
+        from_anywhere   = true
+        project_numbers = ["333333333333", "444444444444"]
+        services        = { "storage.googleapis.com" = ["*"] }
+      }
+    }
+  }
+
+  assert {
+    condition     = contains(keys(local.ingress.dry_run), "only-staged") && !contains(keys(local.ingress.enforced), "only-staged")
+    error_message = "A rule for a project that's only staged belongs in the dry run only."
+  }
+  assert {
+    condition     = join(" ", local.ingress.enforced["both"].projects) == "333333333333" && join(" ", local.ingress.dry_run["both"].projects) == "333333333333 444444444444"
+    error_message = "The enforced copy of a rule should name only enforced projects."
+  }
+}
+
+run "outputs_show_the_dry_run_and_the_enforced_rules" {
+  command = plan
+  variables {
+    staged = { remove_rules = ["databricks-control-plane-data", "databricks-managed-resources"] }
+  }
+
+  assert {
+    condition = (
+      contains([for p in output.ingress_policies : p.title], "databricks-control-plane-data") &&
+      !contains([for p in output.dry_run_ingress_policies : p.title], "databricks-control-plane-data")
+    )
+    error_message = "Only the dry-run output should reflect a staged ingress removal."
+  }
+  assert {
+    condition     = length(output.egress_policies) == 1 && length(output.dry_run_egress_policies) == 0
+    error_message = "Only the dry-run output should reflect a staged egress removal."
+  }
+}
+
 # ---------------------------------------------------------------------------
 # Mistakes the module should catch at plan time
 # ---------------------------------------------------------------------------
@@ -360,5 +410,145 @@ run "rejects_unknown_staged_rule" {
   expect_failures = [terraform_data.checks]
   variables {
     staged = { remove_rules = ["databricks-control-plain"] }
+  }
+}
+
+# With this range, an ANY_IDENTITY rule would be the open door above.
+run "rejects_the_whole_internet_as_an_access_level" {
+  command         = plan
+  expect_failures = [var.access_levels]
+  variables {
+    access_levels = { world = { ip_subnetworks = ["0.0.0.0/0"] } }
+  }
+}
+
+run "rejects_the_internet_in_two_halves" {
+  command         = plan
+  expect_failures = [var.access_levels]
+  variables {
+    access_levels = { world = { ip_subnetworks = ["0.0.0.0/1", "128.0.0.0/1"] } }
+  }
+}
+
+run "rejects_the_whole_ipv6_internet" {
+  command         = plan
+  expect_failures = [var.access_levels]
+  variables {
+    access_levels = { world = { ip_subnetworks = ["::/0"] } }
+  }
+}
+
+run "rejects_a_range_with_host_bits" {
+  command         = plan
+  expect_failures = [var.access_levels]
+  variables {
+    access_levels = { office = { ip_subnetworks = ["203.0.113.7/24"] } }
+  }
+}
+
+run "accepts_any_spelling_of_an_ipv6_range" {
+  command = plan
+  variables {
+    access_levels = { office = { ip_subnetworks = ["2001:0DB8:0::/48", "203.0.113.7/32"] } }
+  }
+}
+
+run "rejects_an_ingress_identity_without_a_prefix" {
+  command         = plan
+  expect_failures = [var.ingress_rules]
+  variables {
+    ingress_rules = { r = { identities = ["ana@example.com"], from_anywhere = true, services = { "storage.googleapis.com" = ["*"] } } }
+  }
+}
+
+run "rejects_all_users" {
+  command         = plan
+  expect_failures = [var.ingress_rules]
+  variables {
+    ingress_rules = { r = { identities = ["allUsers"], from_anywhere = true, services = { "storage.googleapis.com" = ["*"] } } }
+  }
+}
+
+run "rejects_a_serverless_identity_without_a_prefix" {
+  command         = plan
+  expect_failures = [var.serverless]
+  variables {
+    serverless = { folder_scope = "all", other_identities = ["bq@example.iam.gserviceaccount.com"] }
+  }
+}
+
+run "rejects_an_egress_identity_without_a_prefix" {
+  command         = plan
+  expect_failures = [var.egress_rules]
+  variables {
+    egress_rules = { r = { identities = ["bq@example.iam.gserviceaccount.com"], project_numbers = ["555555555555"], services = { "storage.googleapis.com" = ["*"] } } }
+  }
+}
+
+run "accepts_every_kind_of_identity" {
+  command = plan
+  variables {
+    ingress_rules = {
+      r = {
+        identities = [
+          "user:ana@example.com",
+          "group:analysts@example.com",
+          "serviceAccount:ci@example.iam.gserviceaccount.com",
+          "principal://iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/github/subject/repo:example/app:ref:refs/heads/main",
+          "principalSet://cloudresourcemanager.googleapis.com/projects/1/type/ServiceAgent",
+        ]
+        from_anywhere = true
+        services      = { "storage.googleapis.com" = ["*"] }
+      }
+    }
+  }
+}
+
+run "rejects_a_source_project_id" {
+  command         = plan
+  expect_failures = [var.ingress_rules]
+  variables {
+    ingress_rules = { r = { identities = ["group:a@example.com"], source_projects = ["my-project"], services = { "storage.googleapis.com" = ["*"] } } }
+  }
+}
+
+run "rejects_a_rule_for_a_project_outside" {
+  command         = plan
+  expect_failures = [var.ingress_rules]
+  variables {
+    ingress_rules = { r = { identities = ["group:a@example.com"], from_anywhere = true, project_numbers = ["999999999999"], services = { "storage.googleapis.com" = ["*"] } } }
+  }
+}
+
+run "rejects_an_ingress_rule_without_services" {
+  command         = plan
+  expect_failures = [var.ingress_rules]
+  variables {
+    ingress_rules = { r = { identities = ["group:a@example.com"], from_anywhere = true, services = {} } }
+  }
+}
+
+run "rejects_a_service_without_methods" {
+  command         = plan
+  expect_failures = [var.ingress_rules]
+  variables {
+    ingress_rules = { r = { identities = ["group:a@example.com"], from_anywhere = true, services = { "storage.googleapis.com" = [] } } }
+  }
+}
+
+run "rejects_an_egress_rule_without_services" {
+  command         = plan
+  expect_failures = [var.egress_rules]
+  variables {
+    egress_rules = { r = { identity_type = "ANY_IDENTITY", project_numbers = ["555555555555"], services = {} } }
+  }
+}
+
+run "rejects_a_title_used_twice" {
+  command         = plan
+  expect_failures = [var.egress_rules]
+  variables {
+    ingress_rules = { r = { identities = ["group:a@example.com"], from_anywhere = true, services = { "storage.googleapis.com" = ["*"] } } }
+    egress_rules  = { r = { identities = ["group:a@example.com"], project_numbers = ["555555555555"], services = { "storage.googleapis.com" = ["*"] } } }
   }
 }

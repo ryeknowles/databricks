@@ -114,3 +114,22 @@ run "rejects_full_perimeter_name" {
     existing_perimeter = "accessPolicies/123456789/servicePerimeters/shared"
   }
 }
+
+run "accepts_a_rule_for_the_owners_other_projects" {
+  command = plan
+  variables {
+    ingress_rules = {
+      "analysts" = {
+        identities      = ["group:analysts@example.com"]
+        from_anywhere   = true
+        project_numbers = ["999999999999"]
+        services        = { "storage.googleapis.com" = ["*"] }
+      }
+    }
+  }
+
+  assert {
+    condition     = google_access_context_manager_service_perimeter_dry_run_ingress_policy.this["analysts"].ingress_to[0].resources == tolist(["projects/999999999999"])
+    error_message = "The owner's perimeter can hold projects that aren't listed here."
+  }
+}

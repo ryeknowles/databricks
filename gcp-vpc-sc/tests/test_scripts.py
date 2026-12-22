@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -22,11 +22,11 @@ except ImportError:
 
 
 def denial(direction, principal, source="", target="projects/222222222222", service="storage.googleapis.com",
-           reason="NETWORK_NOT_IN_SAME_SERVICE_PERIMETER", dry_run=True, method="google.storage.objects.get"):
+           reason="NETWORK_NOT_IN_SAME_SERVICE_PERIMETER", dry_run=True, method="google.storage.objects.get", perimeter="databricks"):
     metadata = {
         "@type": "type.googleapis.com/google.cloud.audit.VpcServiceControlAuditMetadata",
         "violationReason": reason,
-        f"{direction}Violations": [{"source": source, "targetResource": target}],
+        f"{direction}Violations": [{"servicePerimeter": f"accessPolicies/42/servicePerimeters/{perimeter}", "source": source, "targetResource": target}],
     }
     if dry_run:
         metadata["dryRun"] = True
@@ -71,6 +71,21 @@ class SummarizeViolations(unittest.TestCase):
         self.assertIn("2 groups of denials in 4 log entries", text)
         self.assertLess(text.index("3x  dry run"), text.index("1x  dry run"))
 
+    def test_keeps_perimeters_apart(self):
+        # The log bucket collects denials from every perimeter in the organization.
+        text = summarize([denial("ingress", "ana@example.com"), denial("ingress", "ana@example.com", perimeter="other_team")]).stdout.decode()
+        self.assertIn("2 groups of denials", text)
+        self.assertIn("databricks (policy 42)", text)
+        self.assertIn("other_team (policy 42)", text)
+
+    def test_perimeter_from_the_policy_info(self):
+        entry = denial("egress", "ana@example.com")
+        metadata = entry["protoPayload"]["metadata"]
+        del metadata["egressViolations"][0]["servicePerimeter"]
+        self.assertIn("perimeter: not recorded", summarize([entry]).stdout.decode())
+        metadata["securityPolicyInfo"] = {"servicePerimeterName": "accessPolicies/42/servicePerimeters/databricks"}
+        self.assertIn("databricks (policy 42)", summarize([entry]).stdout.decode())
+
     def test_system_tables_account_isnt_a_storage_credential(self):
         text = summarize([denial("ingress", "db-uc-storage-abc-def@uc-uscentral1.iam.gserviceaccount.com", "projects/900000000001")]).stdout.decode()
         self.assertIn("(Databricks Unity Catalog service account)", text)
@@ -83,6 +98,13 @@ class SummarizeViolations(unittest.TestCase):
         self.assertEqual(summarize([], "--fail-if-any").returncode, 0)
         self.assertEqual(summarize([self.CASES[0][0]], "--fail-if-any").returncode, 1)
         self.assertEqual(summarize([self.CASES[0][0]]).returncode, 0)
+
+    def test_failed_export_isnt_a_clean_log(self):
+        for flags in ([], ["--fail-if-any"]):
+            with self.subTest(flags):
+                result = subprocess.run([sys.executable, str(ROOT / "scripts" / "summarize_violations.py"), *flags], input=b"\n", capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("isn't a clean result", result.stderr.decode())
 
     def test_enforced_is_marked(self):
         self.assertIn("ENFORCED", summarize([denial("ingress", "ana@example.com", dry_run=False)]).stdout.decode())
@@ -106,6 +128,14 @@ class RenderGcloud(unittest.TestCase):
         self.assertIn("either --serverless-identity", self.rejected(base + "--compute-project 1 --serverless-folder all"))
         self.assertIn("each project once", self.rejected(base + "--compute-project 1 --data-project 1"))
         self.assertIn("where serverless compute connects from", self.rejected(base + "--compute-project 1 --any-serverless-identity"))
+        self.assertIn("needs a prefix", self.rejected(base + "--compute-project 1 --serverless-folder all --serverless-identity a@example.com"))
+
+    def test_printed_paths_work_in_bash(self):
+        args = render_gcloud.parse_args("--region us-central1 --compute-project 1".split())
+        ingress, egress = render_gcloud.build(args)
+        text = render_gcloud.commands(args, PureWindowsPath("my rules") / "out", ingress, egress)
+        self.assertIn("--perimeter-ingress-policies='my rules/out/ingress.yaml'", text)
+        self.assertIn("--set-egress-policies='my rules/out/egress.yaml'", text)
 
     def test_new_perimeter_skips_empty_files(self):
         args = render_gcloud.parse_args("--region us-central1 --data-project 3 --no-classic --serverless-folder all --any-serverless-identity".split())
@@ -184,6 +214,12 @@ class MergeWithExistingPerimeter(unittest.TestCase):
         self.assertIn("--add-resources=projects/3", out)
         self.assertIn("Kept rules named databricks-old", out)
 
+    def test_project_may_be_covered_by_a_folder(self):
+        out, _ = self.render(self.perimeter(resources=["projects/1", "folders/7"]))
+        self.assertIn("The perimeter also holds folders/7", out)
+        self.assertIn("lookup-configured-perimeter", out)
+        self.assertNotIn("--add-resources=projects/3", out)
+
     def test_empty_list_is_cleared_not_set(self):
         # gcloud refuses an empty rule file.
         out, files = self.render(self.perimeter(), self.FLAGS + " --no-classic")
@@ -220,6 +256,7 @@ class RegionData(unittest.TestCase):
   * Control plane asset project #: `20`
   * Control plane Unity Catalog project #: `30`
   * Audit log delivery project #: `40`
+  * SCC relay: `projects/example/regions/us-test1/serviceAttachments/relay`
 """
 
     def test_parses_the_page(self):
@@ -230,6 +267,9 @@ class RegionData(unittest.TestCase):
         self.assertEqual(data["regions"]["us-test1"]["serverless_folder"], "2")
 
     def test_fails_loudly_when_the_page_changes(self):
+        new_entry = self.PAGE + "  * Serverless maintenance project #: `50`\n"
+        with self.assertRaisesRegex(ValueError, "Serverless maintenance project #"):
+            update_regions.parse(new_entry)
         for broken in (self.PAGE.replace("asset project #", "assets"), self.PAGE.replace("All regions", "Global"), self.PAGE.replace('id="psc"', 'id="x"')):
             with self.assertRaises(ValueError):
                 update_regions.parse(broken)

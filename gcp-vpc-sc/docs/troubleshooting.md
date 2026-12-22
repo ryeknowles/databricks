@@ -56,6 +56,7 @@ In each violation, `source` is usually the caller's project or network, and `tar
 | `terraform plan` fails to refresh, while `gcloud` on your laptop works | The pipeline's identity has no rule | [People and pipelines](use-cases.md#people-and-pipelines) |
 | `RESOURCES_NOT_IN_SAME_SERVICE_PERIMETER` from a plain `gcloud` command | The quota project is outside. Setting `billing/quota_project` adds a second project to the request | Unset it for that command, or use a quota project inside |
 | Attaching a VPC in the perimeter to a Network Connectivity Center hub outside it fails | One request names both projects | Egress rule for `compute.googleapis.com`, with the method the log names, to the hub's project |
+| `The email address is invalid or non-existent` when you change the perimeter | A rule names a deleted account | [Take it out of the rules](deploy.md#if-the-perimeter-names-a-deleted-account) |
 | Terraform says the plan has an invalid value | The module's checks | Read the message: it says which rule or project number is wrong |
 
 ## When the fix doesn't work

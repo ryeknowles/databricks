@@ -25,6 +25,8 @@ The rules are the same ones the Terraform module builds; tests/ compares the two
 
 import argparse
 import json
+import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -144,11 +146,16 @@ def to_yaml(value, indent=0):
     return lines
 
 
+def shell_path(path):
+    """For the printed commands, which are for bash: on Windows it would drop the backslashes."""
+    return shlex.quote(path.as_posix())
+
+
 def rule_flags(prefix, ingress, egress, folder, names=("ingress.yaml", "egress.yaml")):
     """--set-... for each list that has rules, --clear-... for an empty one: gcloud refuses an empty file."""
     flags = []
     for direction, rules, name in (("ingress", ingress, names[0]), ("egress", egress, names[1])):
-        flags.append(f"  --{prefix}-{direction}-policies={folder / name}" if rules else f"  --clear-{direction}-policies")
+        flags.append(f"  --{prefix}-{direction}-policies={shell_path(folder / name)}" if rules else f"  --clear-{direction}-policies")
     return flags
 
 
@@ -159,7 +166,7 @@ def commands(args, out, ingress, egress):
     members = ",".join(f"projects/{p}" for p in args.compute_project + args.data_project)
     create = CONTINUE.join([
         f"  --perimeter-restricted-services={','.join(SERVICES)}",
-        *[f"  --perimeter-{d}-policies={out / (d + '.yaml')}" for d, rules in (("ingress", ingress), ("egress", egress)) if rules],
+        *[f"  --perimeter-{d}-policies={shell_path(out / (d + '.yaml'))}" for d, rules in (("ingress", ingress), ("egress", egress)) if rules],
     ])
     update = CONTINUE.join(rule_flags("set", ingress, egress, out))
     return f"""
@@ -208,9 +215,12 @@ def merge_warnings(config, ingress, egress):
     members = set(config.get("resources", []))
     targets = unique(p for r in ingress for p in r["ingressTo"]["resources"])
     warnings = []
+    folders = sorted(m for m in members if m.startswith("folders/"))
     if missing := [p for p in targets if p not in members]:
-        warnings.append(f"Not listed in the perimeter's resources: {', '.join(missing)}. Agree with the owner to add them, for example with "
-                        f"--add-resources={','.join(missing)} on the dry-run update.")
+        inherited = (f"The perimeter also holds {', '.join(folders)}, which covers every project inside. Check each project with: "
+                     "gcloud access-context-manager lookup-configured-perimeter --resource=PROJECT. If one isn't covered, agree" if folders else "Agree")
+        warnings.append(f"Not listed in the perimeter's resources: {', '.join(missing)}. {inherited} with the owner to add {'it' if folders else 'them'}, for example with "
+                        f"--add-resources={'PROJECT' if folders else ','.join(missing)} on the dry-run update.")
     if "storage.googleapis.com" not in config.get("restrictedServices", []):
         warnings.append("The perimeter doesn't protect storage.googleapis.com, so the Cloud Storage rules were left out. Add the service first.")
     titles = {r["title"] for r in ingress + egress}
@@ -289,6 +299,9 @@ def parse_args(argv=None):
         parser.error("list each project once, as --compute-project or --data-project")
     if not set(args.audit_log_project) <= set(args.compute_project + args.data_project):
         parser.error("--audit-log-project must be one of the perimeter's projects")
+    for identity in args.serverless_identity:
+        if not re.fullmatch(r"(user|group|serviceAccount):[^@\s]+@[^@\s]+|principal(Set)?://\S+", identity):
+            parser.error(f"{identity!r} needs a prefix, for example serviceAccount:{identity}")
     if args.serverless_folder or args.serverless_psc_endpoint:
         if bool(args.serverless_identity) == args.any_serverless_identity:
             parser.error("serverless access needs either --serverless-identity or --any-serverless-identity")

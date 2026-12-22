@@ -7,9 +7,12 @@
 
     python scripts/summarize_violations.py denials.json
 
-Reads a file or standard input. Each group is one caller, API, direction and
-other side, with the likely cause. It suggests where to look; whether a caller
-should have access is still your decision.
+Reads a file or standard input. Each group is one perimeter, caller, API,
+direction and other side, with the likely cause. It suggests where to look;
+whether a caller should have access is still your decision.
+
+Exits 2 if the input is empty: gcloud prints [] when it finds nothing, so an
+empty file means that the export failed, not that the log is clean.
 """
 
 import argparse
@@ -92,6 +95,11 @@ def advice(direction, reason, principal, source, target):
     return "A caller outside the perimeter. If it should have access, add an ingress_rules entry for this identity and source."
 
 
+def short_name(perimeter):
+    match = re.fullmatch(r"accessPolicies/([^/]+)/servicePerimeters/([^/]+)", perimeter)
+    return f"{match.group(2)} (policy {match.group(1)})" if match else perimeter or "not recorded"
+
+
 def flatten(entries):
     for entry in entries:
         payload = entry.get("protoPayload", {})
@@ -109,7 +117,8 @@ def flatten(entries):
         }
         violations = [("ingress", v) for v in metadata.get("ingressViolations", [])] + [("egress", v) for v in metadata.get("egressViolations", [])]
         for direction, violation in violations or [("not recorded", {})]:
-            yield {**common, "direction": direction, "source": violation.get("source", ""), "target": violation.get("targetResource", "")}
+            perimeter = violation.get("servicePerimeter") or metadata.get("securityPolicyInfo", {}).get("servicePerimeterName", "")
+            yield {**common, "perimeter": perimeter, "direction": direction, "source": violation.get("source", ""), "target": violation.get("targetResource", "")}
 
 
 def count(number, one, many):
@@ -119,33 +128,37 @@ def count(number, one, many):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("file", nargs="?", help="JSON from gcloud logging read --format=json; standard input if omitted")
-    parser.add_argument("--fail-if-any", action="store_true", help="exit 1 if there are denials, to use this as a gate before enforcing")
+    parser.add_argument("--fail-if-any", action="store_true", help="exit 1 if there are denials, to use this as a gate before enforcing. The dry run may not log serverless compute, so test that enforced")
     args = parser.parse_args()
 
     # utf-8-sig accepts the byte order mark that PowerShell's > adds.
     raw = Path(args.file).read_bytes() if args.file else sys.stdin.buffer.read()
     text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
-    entries = json.loads(text) if text.strip() else []
+    if not text.strip():
+        print("The input is empty, which isn't a clean result: gcloud prints [] when it finds nothing. Check that the gcloud command worked, then export again.", file=sys.stderr)
+        return 2
+    entries = json.loads(text)
 
     groups = collections.defaultdict(list)
     for v in flatten(entries):
-        groups[(v["mode"], v["direction"], v["principal"], v["service"], v["reason"], v["source"], v["target"])].append(v)
+        groups[(v["mode"], v["perimeter"], v["direction"], v["principal"], v["service"], v["reason"], v["source"], v["target"])].append(v)
     if not groups:
-        print(f"No VPC Service Controls denials in {len(entries)} log entries.")
+        print(f"No VPC Service Controls denials in {len(entries)} log entries." + ("" if entries else " Check that the export covered the right project and days."))
         return 0
 
     print(f"{count(len(groups), 'group', 'groups')} of denials in {count(len(entries), 'log entry', 'log entries')}, largest first.")
-    for (mode, direction, principal, service, reason, source, target), items in sorted(groups.items(), key=lambda g: -len(g[1])):
+    for (mode, perimeter, direction, principal, service, reason, source, target), items in sorted(groups.items(), key=lambda g: -len(g[1])):
         times = sorted(i["time"] for i in items)
         methods = collections.Counter(i["method"] for i in items).most_common(3)
         addresses = sorted({i["address"] for i in items if i["address"]})
         print(f"\n{len(items)}x  {mode}  {direction}  {service}  {reason}")
-        print(f"  caller:  {principal} ({caller_kind(principal)})")
-        print(f"  from:    {describe(source) if source else 'no Google Cloud network recorded' + (', address ' + ', '.join(addresses[:3]) if addresses else '')}")
-        print(f"  to:      {describe(target)}")
-        print(f"  methods: {', '.join(m for m, _ in methods)}")
-        print(f"  seen:    {times[0]} to {times[-1]}")
-        print(f"  look at: {advice(direction, reason, principal, source, target)}")
+        print(f"  perimeter: {short_name(perimeter)}")
+        print(f"  caller:    {principal} ({caller_kind(principal)})")
+        print(f"  from:      {describe(source) if source else 'no Google Cloud network recorded' + (', address ' + ', '.join(addresses[:3]) if addresses else '')}")
+        print(f"  to:        {describe(target)}")
+        print(f"  methods:   {', '.join(m for m, _ in methods)}")
+        print(f"  seen:      {times[0]} to {times[-1]}")
+        print(f"  look at:   {advice(direction, reason, principal, source, target)}")
     return 1 if args.fail_if_any else 0
 
 

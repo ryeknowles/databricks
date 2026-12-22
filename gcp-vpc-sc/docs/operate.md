@@ -8,6 +8,7 @@ Keeping the perimeter correct after launch. Most problems later come from change
 |---|---|
 | Create a workspace | [Admit us-central1 while you create it](use-cases.md#creating-workspaces-inside-the-perimeter), then add its service account and region |
 | Create a storage credential | Add it to `serverless.storage_credential_service_accounts` before anyone uses it |
+| Delete a storage credential, a workspace, or any user, group or service account the rules name | Take it out of the rules and apply **first**, then delete it. A rule that names a deleted account [can block every change to the perimeter](deploy.md#if-the-perimeter-names-a-deleted-account), including a rollback. Databricks owns the accounts of its credentials and workspaces, so assume they're deleted too |
 | Add a data project | [Stage it](#add-a-project) |
 | Open an office, or change VPN provider | Add the new address to the access level first, remove the old one after the move |
 | Turn on a Databricks feature | Try it in a dev perimeter, and read the log |
@@ -31,6 +32,8 @@ staged = {
 ```
 
 Apply, exercise it, and read the dry-run log. When it's clean, move the number to `data_project_numbers`, empty `staged`, and apply again.
+
+You can add rules for the project at the same time. While it's only staged, they reach only the dry run.
 
 ### Protect another API
 
@@ -79,11 +82,14 @@ python scripts/update_regions.py           # update regions.json and docs/region
 
 A [workflow](../../.github/workflows/vpc-sc-regions.yml) in this repository runs the check every Monday. If you copy the module into your own repository, copy the workflow too, or pin a version of this one and update it on purpose.
 
+GitHub [turns off scheduled workflows](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows) in a public repository after 60 days without activity in it. Don't take silence for a pass: run the check yourself each quarter.
+
 An update can add a source to your ingress rules. Read the diff, as you would for any rule.
 
 ## Every quarter
 
-- [ ] Remove identities and storage credentials that no longer exist.
+- [ ] Check that every account the rules name still exists. Remove any that don't: they [can block the rollback](deploy.md#if-the-perimeter-names-a-deleted-account).
+- [ ] Run `python scripts/update_regions.py --check`, and check that the weekly workflow is still on.
 - [ ] Check that `workspace_creation` and `staged` are off.
 - [ ] Replace `from_anywhere` with an access level where the caller now has a fixed address.
 - [ ] Repeat the [outside test](deploy.md#6-verify), to prove that the perimeter still blocks.

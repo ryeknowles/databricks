@@ -201,6 +201,11 @@ variable "serverless" {
     ])
     error_message = "storage_credential_service_accounts and workspace_service_accounts are service account email addresses."
   }
+
+  validation {
+    condition     = var.serverless == null ? true : alltrue([for i in var.serverless.other_identities : can(regex("^((user|group|serviceAccount):[^@\\s]+@[^@\\s]+|principal(Set)?://\\S+)$", i))])
+    error_message = "serverless.other_identities must start with user:, group:, serviceAccount:, principal:// or principalSet://."
+  }
 }
 
 variable "bigquery_federation" {
@@ -252,6 +257,20 @@ variable "access_levels" {
       for c in a.ip_subnetworks : !can(regex("^(10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|100\\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\\.|[fF][cCdD][0-9a-fA-F]{2}:)", c))
     ]]))
     error_message = "ip_subnetworks here match public addresses only. Private IPv4 ranges need the VPC network named too, which this module doesn't build. For callers on private addresses in a VPC, name the VPC's project in source_projects instead."
+  }
+
+  validation {
+    condition = alltrue(flatten([for a in values(var.access_levels) : [
+      for c in a.ip_subnetworks : try(cidrhost(c, 0) == cidrhost("${split("/", c)[0]}/${strcontains(c, ":") ? 128 : 32}", 0), true)
+    ]]))
+    error_message = "ip_subnetworks must start at the first address of the range: 203.0.113.0/24, not 203.0.113.7/24. The API rejects the second."
+  }
+
+  validation {
+    condition = alltrue(flatten([for a in values(var.access_levels) : [
+      for c in a.ip_subnetworks : try(tonumber(split("/", c)[1]) >= (strcontains(c, ":") ? 16 : 8), true)
+    ]]))
+    error_message = "ip_subnetworks can't be wider than /8 for IPv4 or /16 for IPv6, which would let in much of the internet. To admit named callers from any address, use from_anywhere in an ingress rule."
   }
 }
 
@@ -311,6 +330,31 @@ variable "ingress_rules" {
     ]]))
     error_message = "An ingress rule names a service that isn't in restricted_services. The perimeter doesn't protect that service, so the rule would do nothing."
   }
+
+  validation {
+    condition     = alltrue(flatten([for r in values(var.ingress_rules) : [for i in r.identities : can(regex("^((user|group|serviceAccount):[^@\\s]+@[^@\\s]+|principal(Set)?://\\S+)$", i))]]))
+    error_message = "identities in ingress rules must start with user:, group:, serviceAccount:, principal:// or principalSet://."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for r in values(var.ingress_rules) : [for n in concat(r.source_projects, r.project_numbers) : can(regex("^[0-9]+$", n))]]))
+    error_message = "source_projects and project_numbers in ingress rules are project numbers, not IDs. Find one with: gcloud projects describe PROJECT_ID --format='value(projectNumber)'"
+  }
+
+  # With existing_perimeter, the owner's perimeter can hold projects that aren't listed here.
+  validation {
+    condition = var.existing_perimeter != null || alltrue(flatten([for r in values(var.ingress_rules) : [
+      for n in r.project_numbers : contains(concat(
+        var.compute_project_numbers, var.data_project_numbers, var.staged.compute_project_numbers, var.staged.data_project_numbers,
+      ), n)
+    ]]))
+    error_message = "An ingress rule's project_numbers names a project that isn't in the perimeter, so the rule would do nothing for it. For the project a caller comes from, use source_projects."
+  }
+
+  validation {
+    condition     = alltrue([for r in values(var.ingress_rules) : length(r.services) > 0 && alltrue([for methods in values(r.services) : length(methods) > 0])])
+    error_message = "Each ingress rule names at least one service, and at least one method for each. [\"*\"] is every method."
+  }
 }
 
 variable "egress_rules" {
@@ -348,6 +392,21 @@ variable "egress_rules" {
       for s in keys(r.services) : s == "*" || contains(concat(var.restricted_services, var.staged.restricted_services), s)
     ]]))
     error_message = "An egress rule names a service that isn't in restricted_services. The perimeter doesn't protect that service, so the rule would do nothing."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for r in values(var.egress_rules) : [for i in r.identities : can(regex("^((user|group|serviceAccount):[^@\\s]+@[^@\\s]+|principal(Set)?://\\S+)$", i))]]))
+    error_message = "identities in egress rules must start with user:, group:, serviceAccount:, principal:// or principalSet://."
+  }
+
+  validation {
+    condition     = alltrue([for r in values(var.egress_rules) : length(r.services) > 0 && alltrue([for methods in values(r.services) : length(methods) > 0])])
+    error_message = "Each egress rule names at least one service, and at least one method for each. [\"*\"] is every method."
+  }
+
+  validation {
+    condition     = length(setintersection(keys(var.ingress_rules), keys(var.egress_rules))) == 0
+    error_message = "A title is used in both ingress_rules and egress_rules. A title must be unique in the perimeter."
   }
 }
 

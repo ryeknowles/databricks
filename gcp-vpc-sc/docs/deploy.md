@@ -35,7 +35,9 @@ terraform init
 terraform plan -out=plan
 ```
 
-Read the plan before you apply it. Look at `status` (it should start with `DRY RUN`), the project numbers, and the `ingress_policies` and `egress_policies` outputs.
+Read the plan before you apply it. Look at `status` (it should start with `DRY RUN`), the project numbers, and the `ingress_policies` and `egress_policies` outputs. When [`staged`](operate.md#make-a-change-safely) changes a rule, `staged_ingress_policies` and `staged_egress_policies` show what the dry run will use.
+
+The saved plan holds your project numbers and identities, and so do the `denials.json` and `perimeter.json` files in later steps. This repository's `.gitignore` leaves them out. If you copied the template elsewhere, copy those lines too.
 
 ```bash
 terraform apply plan
@@ -82,18 +84,19 @@ Without `--freshness`, the command covers only the last day.
 
 In testing, entries appeared one to two minutes after the request. During a new workspace's first cluster start, expect a group of `logging.googleapis.com` entries from `databricks-compute@PROJECT.iam.gserviceaccount.com` with the address `private` and `NO_MATCHING_ACCESS_LEVEL`. In the test here, none occurred when the cluster restarted under enforcement, and it started.
 
-The script groups the entries and says what each is likely to be:
+The script groups the entries and says what each is likely to be. An empty file is an error, not a clean result: `gcloud` writes `[]` when it finds nothing.
 
 ```text
 1 group of denials in 1 log entry, largest first.
 
 1x  ENFORCED  ingress  storage.googleapis.com  NETWORK_NOT_IN_SAME_SERVICE_PERIMETER
-  caller:  db-uc-credential-x@uc-uscentral1.iam.gserviceaccount.com (storage credential)
-  from:    projects/900000000001
-  to:      projects/222222222222
-  methods: google.storage.objects.get
-  seen:    2026-01-01T00:00:00Z to 2026-01-01T00:00:00Z
-  look at: Databricks, but not a control plane project, so probably serverless compute. Check serverless: source and service account.
+  perimeter: databricks (policy 123456789)
+  caller:    db-uc-credential-x@uc-uscentral1.iam.gserviceaccount.com (storage credential)
+  from:      projects/900000000001
+  to:        projects/222222222222
+  methods:   google.storage.objects.get
+  seen:      2026-01-01T00:00:00Z to 2026-01-01T00:00:00Z
+  look at:   Databricks, but not a control plane project, so probably serverless compute. Check serverless: source and service account.
 ```
 
 ## 4. Fix what it shows
@@ -117,6 +120,7 @@ Apply, wait, and go back to step 3.
 - [ ] At least two administrators are covered by an access level, and have checked it from where they work.
 - [ ] The pipeline that would run the rollback is covered by a rule, or runs from outside and never touches a project in the perimeter.
 - [ ] The Terraform state is outside the perimeter.
+- [ ] Every account the rules name still exists. A deleted one [can block the rollback](#if-the-perimeter-names-a-deleted-account).
 - [ ] Someone is watching the alert, and the on-call team knows the date.
 
 ## 5. Enforce
@@ -161,6 +165,24 @@ gcloud access-context-manager perimeters dry-run update databricks --policy=POLI
 ```
 
 Either way, allow up to 30 minutes for it to apply.
+
+### If the perimeter names a deleted account
+
+Both rollbacks can fail with `The email address is invalid or non-existent`. Google refuses changes to a perimeter whose rules name a deleted user, group or service account, and says that [neither `gcloud` nor the console can manage it](https://docs.cloud.google.com/vpc-service-controls/docs/supported-identities). These two ways out come from Google's documentation and weren't tested live.
+
+**With Terraform**, take the account out of `terraform.tfvars`, set `enforce = false`, and plan and apply again. If the plan fails while it reads the perimeter, add `-refresh=false`. If the error stays, look for the account in the policy's other perimeters: Google says to remove it from all of them.
+
+**If you need the service back first**, make the same change as `--clear-resources` through the API, with a parameter (in Preview) that accepts deleted accounts. The same warning applies: not on a shared perimeter.
+
+```bash
+curl -X PATCH \
+  -H "Authorization: Bearer $(gcloud auth print-access-token)" \
+  -H "Content-Type: application/json" \
+  -d '{"status": {"resources": []}}' \
+  "https://accesscontextmanager.googleapis.com/v1/accessPolicies/POLICY_NUMBER/servicePerimeters/databricks?updateMask=status.resources&deletedPrincipalSyntax=DELETED_PRINCIPAL_SYNTAX_SUPPORT_ENABLED"
+```
+
+To avoid this, [take an account out of the rules before you delete it](operate.md#what-to-do-when).
 
 ## 6. Verify
 
@@ -216,7 +238,7 @@ The script covers Databricks' crossings. Add your own people, pipelines and egre
 
 ## Add the rules to a perimeter you already have
 
-A project can be in only one regular perimeter. If yours are already in one, for example one your security team or a partner built, add Databricks' rules to that perimeter with its owner instead of creating a second one.
+A project can be in only one regular perimeter. If yours are already in one, by name or [through a folder](plan.md#3-get-access), for example one your security team or a partner built, add Databricks' rules to that perimeter with its owner instead of creating a second one.
 
 There are two ways to do it: Terraform, with one resource per rule, or `gcloud`, with merged rule files.
 
@@ -246,6 +268,8 @@ gcloud access-context-manager perimeters dry-run update PERIMETER_NAME \
 
 The dry run then starts as a copy of the enforced configuration. `enforce = false` adds the rules to the dry run only. `enforce = true` adds the same rules to the enforced configuration too, and setting it back to `false` removes them from there again. `staged.remove_rules` takes a rule out of the dry run while it stays enforced. The owner manages projects and protected services, so `staged` can't add those, and `vpc_accessible_services` must stay unset.
 
+Use version 8.0 or later of the Google provider here. With 7.41, the oldest this module allows, editing a rule deletes it from the dry run and adds it again, so the dry run can log denials in between. Version 8.0 updates it in place.
+
 ### With gcloud
 
 Export the perimeter and keep the file. Then give it to the renderer:
@@ -267,7 +291,7 @@ The files then hold the perimeter's own rules, in their order, followed by Datab
 - starts from the perimeter's dry-run configuration if it has one, and from its enforced configuration if not,
 - replaces a rule with the same title as one of Databricks', so a second run updates its rules, and warns about older `databricks-` rules it didn't replace,
 - leaves out operations on APIs the perimeter doesn't protect, as the module does,
-- warns about projects the rules name that aren't listed in the perimeter's resources,
+- warns about projects the rules name that aren't listed in the perimeter's resources, and says how to check them if the perimeter holds folders,
 - prints a `dry-run update` with the etag from your export, so that the update fails if anything changed in between. The etag belongs to the whole access policy, so a change to any perimeter in it counts. Export again and rerun,
 - writes `before-ingress.yaml` and `before-egress.yaml`, the enforced rules from your export, and prints the command that puts them back.
 

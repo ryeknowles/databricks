@@ -34,3 +34,24 @@ run "plans_enforced" {
     error_message = "enforce = true should enforce the perimeter."
   }
 }
+
+run "shows_staged_rules_only_when_they_differ" {
+  command = plan
+
+  assert {
+    condition     = output.staged_ingress_policies == null && output.staged_egress_policies == null
+    error_message = "With nothing staged there's nothing more to review."
+  }
+}
+
+run "shows_what_staged_changes" {
+  command = plan
+  variables {
+    staged = { remove_rules = ["databricks-control-plane"] }
+  }
+
+  assert {
+    condition     = !contains([for p in output.staged_ingress_policies : p.title], "databricks-control-plane")
+    error_message = "The staged rules should leave out the removed rule."
+  }
+}

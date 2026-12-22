@@ -12,8 +12,13 @@ permissions:
 
 jobs:
   checks:
+    name: checks (${{ matrix.provider }} Google provider)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [newest, oldest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
@@ -24,4 +29,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pyyaml==6.0.5
+      # init picks the newest version the modules allow. This tests the other end.
+      - name: Pin the oldest Google provider
+        if: matrix.provider == 'oldest'
+        run: |
+          files=$(grep -rl --include='*.tf' 'version = ">= 7.41, < 9.0"' gcp-vpc-sc)
+          sed -i 's/version = ">= 7.41, < 9.0"/version = "7.41.0"/' $files
       - run: bash gcp-vpc-sc/scripts/check.sh

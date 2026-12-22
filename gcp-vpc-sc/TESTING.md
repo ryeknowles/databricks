@@ -54,6 +54,8 @@ On 2026-12-18, the template and module were applied to a test organization. The 
 | Regions other than us-central1 and us-east4 | Databricks' list of project numbers |
 | Customer-managed keys in another project | Google's rules. A rule like this was in place in the live perimeter, but we didn't confirm which identities use it |
 | Two perimeters, Cloud Fetch, audit log delivery, sharing | Documentation |
+| Rolling back a perimeter whose rules name a deleted account | [Google's documentation](https://docs.cloud.google.com/vpc-service-controls/docs/supported-identities). The API call has the update mask that `gcloud --clear-resources` sends |
+| Projects that are in a perimeter through a folder | Google's documentation |
 | `classic_compute.workspace_creation` | Documentation. The test above created a workspace with the us-central1 projects already admitted |
 | Regional serverless folders in regions other than us-central1 and us-east4 | Databricks' [folder table](https://docs.databricks.com/gcp/en/resources/ip-domain-region) |
 | Premium Assured Workloads data boundaries, such as IL4 or FedRAMP High | Google's documentation |
@@ -63,14 +65,14 @@ If you test one of these, please open an issue with what you saw. Remove project
 
 ## Automated checks
 
-`scripts/check.sh` runs on every push. It uses no credentials and creates nothing.
+`scripts/check.sh` runs on every push and pull request that changes this folder, once with the newest Google provider and once with the oldest the modules allow. It uses no credentials and creates nothing.
 
 - The module's rules for each setting, and the mistakes it must reject.
-- With nothing staged, the enforced configuration equals the dry run.
+- With nothing staged, the enforced configuration equals the dry run. A rule for a project that's only staged stays in the dry run.
 - The template plans with the example values and with each use-case file.
 - The `gcloud` renderer and the Terraform module produce the same rules.
 - Merged into an existing perimeter, the renderer keeps the owner's rules and replaces only its own.
-- The denial summary names the right cause for each kind of denial.
+- The denial summary names the right cause for each kind of denial, keeps perimeters apart, and rejects an empty export.
 - Links between the documents work.
 
-Every Monday, a workflow compares the project numbers and folder IDs with Databricks' page.
+Every Monday, a workflow compares the project numbers and folder IDs with Databricks' page. It fails if the page lists a kind of project it doesn't know.

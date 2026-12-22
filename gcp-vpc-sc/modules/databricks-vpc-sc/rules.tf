@@ -121,7 +121,11 @@ locals {
           [for a in r.source_access_levels : { kind = "access_level", name = local.access_level_names[a] }],
           [for e in r.source_psc_endpoints : { kind = "psc_endpoint", name = local.psc_names[e] }],
         )
-        projects = length(r.project_numbers) > 0 ? r.project_numbers : concat(c.compute, c.data)
+        # A project that's only staged isn't in the enforced configuration yet,
+        # so a rule that names it stays in the dry run too.
+        projects = length(r.project_numbers) == 0 ? concat(c.compute, c.data) : [
+          for n in r.project_numbers : n if var.existing_perimeter != null || contains(concat(c.compute, c.data), n)
+        ]
         services = { for s, methods in r.services : s => methods if s == "*" || contains(c.services, s) }
       }
     }

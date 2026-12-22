@@ -33,6 +33,8 @@ If you don't use serverless, read [Serverless runs even if you only use classic]
 
 **Recommended: the default list**, which holds the APIs that Databricks' example ingress rule allows: Cloud Storage, BigQuery, Compute Engine, Cloud KMS, IAM, Cloud Logging, Service Usage and Resource Manager. Add more later, through a dry run.
 
+Google lists perimeter support for two of them, IAM and Resource Manager, as [Preview](https://cloud.google.com/vpc-service-controls/docs/supported-products): "not fully supported for production environments" (checked December 2026). If your policy rules out Preview features, set `restricted_services` without `iam.googleapis.com` and `cloudresourcemanager.googleapis.com`.
+
 Protecting Cloud Logging, Resource Manager and Service Usage affects people as well as Databricks: the Google Cloud console calls them on many pages. If that's too much at first, start with `storage.googleapis.com` and `bigquery.googleapis.com`, which hold the data.
 
 ## 2. Fill in the worksheet
@@ -129,6 +131,17 @@ gcloud access-context-manager perimeters list --policy=POLICY_NUMBER \
   --format='table(name.basename(), status.resources.list())'
 ```
 
-If they are, the template can't put them in a second one. [Add the rules to the existing perimeter](deploy.md#add-the-rules-to-a-perimeter-you-already-have) instead.
+A perimeter can also hold a **folder**, and with it every project inside. The list shows only the folder, so look up each of your projects too:
+
+```bash
+for n in 111111111111 222222222222 333333333333; do
+  echo "projects/$n"
+  gcloud access-context-manager lookup-configured-perimeter --resource=projects/$n
+done
+```
+
+`servicePerimeter` is the enforced perimeter, `servicePerimeterDryRun` the dry run's, and `restrictedResource` the project or folder that puts yours in it. If `gcloud` doesn't know the command, run `gcloud components update`.
+
+If a perimeter already holds your projects, [add the rules to it](deploy.md#add-the-rules-to-a-perimeter-you-already-have) instead of creating a second one. Google refuses a second perimeter for a project that's listed by name. For a project that's in through a folder, it doesn't: [the project's own listing wins](https://docs.cloud.google.com/vpc-service-controls/docs/folder-membership), so enforcing this template would take the project out of the other team's perimeter.
 
 Next: [Deploy](deploy.md)

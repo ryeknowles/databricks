@@ -13,5 +13,11 @@ terraform.tfvars
 .env
 /.terraform-cache/
 
+# Written by the commands in docs/. They hold project numbers and email
+# addresses, and a saved plan holds every value in terraform.tfvars.
+plan
+denials.json
+perimeter.json
+
 # Commit this one in your own copy of template/. Here it would pin a platform.
 .terraform.lock.hcl

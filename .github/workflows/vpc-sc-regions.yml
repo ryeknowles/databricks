@@ -2,6 +2,10 @@ name: gcp-vpc-sc Databricks project numbers
 
 # Fails when Databricks' page no longer matches regions.json. To fix it, run
 # gcp-vpc-sc/scripts/update_regions.py, review the difference, and commit.
+#
+# GitHub turns off scheduled workflows in a public repository after 60 days
+# without activity in it. To turn this one back on: Actions > this workflow >
+# Enable workflow.
 
 on:
   schedule:

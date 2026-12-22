@@ -88,11 +88,22 @@ output "status" {
 }
 
 output "ingress_policies" {
-  description = "The ingress rules, for review."
+  description = "The ingress rules without staged changes, for review."
   value       = module.perimeter.ingress_policies
 }
 
 output "egress_policies" {
-  description = "The egress rules, for review."
+  description = "The egress rules without staged changes, for review."
   value       = module.perimeter.egress_policies
+}
+
+# Null, so not shown, unless something in staged changes a rule.
+output "staged_ingress_policies" {
+  description = "The dry run's ingress rules, when staged makes them different."
+  value       = jsonencode(module.perimeter.dry_run_ingress_policies) == jsonencode(module.perimeter.ingress_policies) ? null : module.perimeter.dry_run_ingress_policies
+}
+
+output "staged_egress_policies" {
+  description = "The dry run's egress rules, when staged makes them different."
+  value       = jsonencode(module.perimeter.dry_run_egress_policies) == jsonencode(module.perimeter.egress_policies) ? null : module.perimeter.dry_run_egress_policies
 }

@@ -27,6 +27,8 @@ FIELDS = {
     "Audit log delivery project #": "audit_log_projects",
     "System tables project #": "system_tables_projects",
 }
+# On the page, but not callers or targets of a perimeter rule.
+IGNORED = {"General Access", "Performance-intensive services", "SCC relay", "System tables Google Service Account"}
 REQUIRED = [f for f in FIELDS.values() if f != "system_tables_projects"] + ["serverless_folder"]
 
 
@@ -48,8 +50,11 @@ def parse(text):
         if match := re.match(r"^\* `([a-z0-9-]+)`", line):
             current = regions.setdefault(match.group(1), {f: [] for f in FIELDS.values()})
         elif current is not None and (match := re.match(r"^ +\* ([^:]+):(.*)", line)):
-            if field := FIELDS.get(match.group(1).strip()):
+            label = match.group(1).strip()
+            if field := FIELDS.get(label):
                 current[field] = re.findall(r"`(\d+)`", match.group(2))
+            elif label not in IGNORED:
+                raise ValueError(f"the page has a new entry, '{label}'. Decide whether the rules need it, then add it to FIELDS or IGNORED")
 
     all_regions_folder = folders.pop("All regions")
     for name, values in regions.items():
