@@ -22,7 +22,7 @@ Two kinds of change, tested differently:
 | Change | Risk | How to test |
 |---|---|---|
 | **Looser**: a new rule, identity or source | Opens more than you meant | Review. Dry run can't show that it works, because it only logs what the enforced rules allow |
-| **Stricter**: a new project or API, or a rule removed | Blocks something in use | `staged`, which changes only the dry run. For serverless rules, use an [enforced test](serverless.md#test-serverless-rules-enforced): in a December 2026 test, the dry run didn't log serverless requests |
+| **Stricter**: a new project or API, or a rule removed | Blocks something in use | `staged`, which changes only the dry run. For serverless rules, use an [enforced test](serverless.md#test-serverless-rules-enforced): the dry run may not log them |
 
 ### Add a project
 
@@ -69,7 +69,7 @@ Set `alert_emails` in the template. It creates:
 
 It covers **every** perimeter in the organization, not only this one. To limit the denials, use the [`violation-alerts`](../modules/violation-alerts) module directly with `parent = "folders/FOLDER_NUMBER"`. That gives up the change alert, because Google logs those changes in the organization, not in a folder.
 
-The change alert also fires for your own applies, dry run included, and for attempts that failed. That's deliberate: an email you can match to a change shows that the alert works. More changes by the same caller to the same target join an incident that's still open, so read the log for the full list:
+The change alert also fires for your own applies, dry run included, and for attempts that failed. That's deliberate: an email you can match to a change shows that the alert works. To stop the emails for a pipeline that applies the perimeter, list its service account in `alert_ignored_principals`. Its changes still reach the log bucket, but a stolen key for that account could then change the perimeter without an email, so keep the list short. More changes by the same caller to the same target join an incident that's still open, so read the log for the full list:
 
 ```bash
 gcloud logging read 'logName:"cloudaudit.googleapis.com%2Factivity" AND protoPayload.serviceName="accesscontextmanager.googleapis.com"' \
@@ -100,7 +100,7 @@ python scripts/update_regions.py --check   # compare with Databricks' page
 python scripts/update_regions.py           # update regions.json and docs/regions.md
 ```
 
-A [workflow](../../.github/workflows/vpc-sc-regions.yml) in this repository runs the check every Monday. If you copy the module into your own repository, copy the workflow too, or pin a version of this one and update it on purpose.
+A [workflow](../../.github/workflows/vpc-sc-regions.yml) in this repository runs the check every Monday. If you copy the module into your own repository, copy the workflow too, and change its `gcp-vpc-sc/scripts/update_regions.py` path to where the script is; or pin a version of this one and update it on purpose. `--check` exits 1 when the page changed, 2 when its layout changed so it can't be read, and 3 when it couldn't be fetched.
 
 GitHub [turns off scheduled workflows](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows) in a public repository after 60 days without activity in it. Don't take silence for a pass: run the check yourself each quarter.
 
@@ -124,4 +124,5 @@ You're unlikely to reach these with one Databricks perimeter. The attribute limi
 | Attributes in the ingress and egress rules of one configuration: every identity, source, project and method | 6,000 |
 | Private Service Connect endpoints in one perimeter's rules | 500 |
 | Projects protected in one access policy | 40,000 |
-| Title of a rule | 100 characters, unique in the perimeter |
+| Title of a rule ([API reference](https://cloud.google.com/access-context-manager/docs/reference/rest/v1/accessPolicies.servicePerimeters#ingresspolicy)) | 100 characters, unique in the perimeter |
+| All rule titles in an access policy, together | 240,000 characters |

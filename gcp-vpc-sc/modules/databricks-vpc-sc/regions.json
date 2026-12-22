@@ -1,6 +1,8 @@
 {
   "source": "https://docs.databricks.com/gcp/en/resources/ip-domain-region",
   "all_regions_serverless_folder": "507406462483",
+  "workspace_creation_region": "us-central1",
+  "audit_log_delivery_identity": "serviceAccount:log-delivery@databricks-prod-master.iam.gserviceaccount.com",
   "regions": {
     "asia-northeast1": {
       "control_plane_projects": [

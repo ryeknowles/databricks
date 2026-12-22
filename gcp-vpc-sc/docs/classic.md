@@ -72,7 +72,7 @@ Optional. [VPC accessible services](https://cloud.google.com/vpc-service-control
 vpc_accessible_services = ["RESTRICTED-SERVICES"] # only the APIs the perimeter protects
 ```
 
-It affects every VM in those projects, not only clusters. Add it to a working perimeter through a dry run, not on day one. It applies to the dry run and the enforced configuration together, so to trial it, set `enforce = false` or use a dev perimeter.
+It affects every VM in those projects, not only clusters. Add it to a working perimeter through a dry run, not on day one: set `staged.vpc_accessible_services` first, which changes the dry run only, and read the dry-run log for `SERVICE_NOT_ALLOWED_FROM_VPC`. Google writes those entries in the project that owns the VPC network: with Shared VPC, the host project. Once it's clean, move the list to `vpc_accessible_services` and remove `staged.vpc_accessible_services`. Don't set it to `[]`: an empty list allows no API at all. That the dry run logs these denials hasn't been tested here, so try it in a dev perimeter too.
 
 ## Things to know
 

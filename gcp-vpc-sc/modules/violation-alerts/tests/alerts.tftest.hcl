@@ -38,7 +38,7 @@ run "metrics_dont_overlap" {
     error_message = "The change alert should count only changes."
   }
   assert {
-    condition     = endswith(google_logging_metric.changes[0].filter, " AND (operation.first=true OR NOT operation.last=true)")
+    condition     = endswith(google_logging_metric.changes[0].filter, " AND (operation.first=true OR NOT operation.id:*)")
     error_message = "A change that writes two entries should count once."
   }
   assert {
@@ -80,5 +80,21 @@ run "no_emails_still_collects" {
   assert {
     condition     = length(google_monitoring_alert_policy.enforced) == 0 && length(google_monitoring_alert_policy.changes) == 0
     error_message = "Without addresses there should be no alerts."
+  }
+}
+
+run "ignored_principals_send_no_change_alert" {
+  command = plan
+  variables {
+    ignored_principals = ["deployer@admin-project.iam.gserviceaccount.com", "ana@example.com"]
+  }
+
+  assert {
+    condition     = endswith(google_logging_metric.changes[0].filter, " AND NOT (protoPayload.authenticationInfo.principalEmail=\"deployer@admin-project.iam.gserviceaccount.com\" OR protoPayload.authenticationInfo.principalEmail=\"ana@example.com\")")
+    error_message = "Changes by the listed principals shouldn't count."
+  }
+  assert {
+    condition     = !strcontains(google_logging_organization_sink.denials[0].filter, "ana@example.com")
+    error_message = "Their changes should still reach the log bucket."
   }
 }

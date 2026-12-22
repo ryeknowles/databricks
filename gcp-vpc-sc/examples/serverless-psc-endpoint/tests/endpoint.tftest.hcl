@@ -2,6 +2,7 @@
 
 mock_provider "databricks" {}
 
+# Checks the example values: the module's own tests cover what it does with them.
 run "first_apply_leaves_the_rule_disabled" {
   command = plan
 

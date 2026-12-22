@@ -11,10 +11,14 @@ Reads a file or standard input. Each group is one perimeter, caller, API,
 direction and other side, with the likely cause. It suggests where to look;
 whether a caller should have access is still your decision.
 
-Exits 2 if the input is empty: gcloud prints [] when it finds nothing, so an
-empty file means that the export failed, not that the log is clean. [] isn't
-proof either, because gcloud can print it, without an error, when you aren't
-allowed to read the log. docs/deploy.md has a check for that.
+Exits 2 if the input is empty or isn't a gcloud export: gcloud prints [] when
+it finds nothing, so an empty file means that the export failed, not that the
+log is clean. [] isn't proof either, because gcloud can print it, without an
+error, when you aren't allowed to read the log, and --fail-if-any passes it.
+Run the export as someone who can read the log; docs/deploy.md has a check.
+
+The advice names the Terraform setting, and the render_gcloud.py flag or rule
+file for the gcloud route.
 """
 
 import argparse
@@ -24,7 +28,8 @@ import re
 import sys
 from pathlib import Path
 
-CATALOG = json.loads((Path(__file__).resolve().parent.parent / "modules" / "databricks-vpc-sc" / "regions.json").read_text(encoding="utf-8"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_data import CATALOG, decode, printable  # noqa: E402
 
 ROLES = {
     "control_plane_projects": "control plane",
@@ -81,20 +86,27 @@ def advice(direction, reason, principal, source, target):
     source_number = (source or "").rpartition("/")[2]
     target_number = (target or "").rpartition("/")[2]
     if reason == "SERVICE_NOT_ALLOWED_FROM_VPC":
-        return "The API isn't in vpc_accessible_services. Add it there, not as a rule."
+        return ("The API isn't in vpc_accessible_services. Add it there, not as a rule, through the dry run first: "
+                "staged.vpc_accessible_services (gcloud: perimeters dry-run update --add-vpc-allowed-services).")
     if direction == "egress":
         if target_number in KNOWN:
-            return "Classic compute reaching a Databricks project. Check regions and classic_compute.enabled; for system tables, set classic_compute.system_tables_egress."
-        return "Something inside reached a project outside. If that's intended, add an egress_rules entry for the project, or bring it into the perimeter."
+            return ("Classic compute reaching a Databricks project. Check regions and classic_compute.enabled; for system tables, "
+                    "set classic_compute.system_tables_egress (gcloud: --region, no --no-classic, and --system-tables-egress).")
+        return ("Something inside reached a project outside. If that's intended, add an egress_rules entry for the project "
+                "(gcloud: a rule in egress.yaml), or bring it into the perimeter.")
     if kind == "audit log delivery":
-        return "Set audit_log_delivery to the project with the bucket."
+        return "Set audit_log_delivery to the project with the bucket (gcloud: --audit-log-project)."
     if source_number in KNOWN:
-        return "A Databricks project. Check that regions lists this workspace's region, and workspace_creation if you're creating one."
+        return ("A Databricks project. Check that regions lists this workspace's region, and workspace_creation if you're creating one "
+                "(gcloud: --region and --workspace-creation).")
     if kind in ("storage credential", "workspace service account", "Databricks Unity Catalog service account") and source:
-        return "Databricks, but not a control plane project, so probably serverless compute. Check serverless: source and service account."
+        return ("Databricks, but not a control plane project, so probably serverless compute. Check serverless: source and service account "
+                "(gcloud: --serverless-folder or --serverless-psc-endpoint, and --serverless-identity).")
     if reason == "NO_MATCHING_ACCESS_LEVEL":
-        return "The caller's address matches no access level. Check the address, then access_levels and ingress_rules."
-    return "A caller outside the perimeter. If it should have access, add an ingress_rules entry for this identity and source."
+        return ("The caller's address matches no access level. Check the address, then access_levels and ingress_rules "
+                "(gcloud: the access level, and a rule in ingress.yaml).")
+    return ("A caller outside the perimeter. If it should have access, add an ingress_rules entry for this identity and source "
+            "(gcloud: a rule in ingress.yaml).")
 
 
 def short_name(perimeter):
@@ -130,16 +142,26 @@ def count(number, one, many):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("file", nargs="?", help="JSON from gcloud logging read --format=json; standard input if omitted")
-    parser.add_argument("--fail-if-any", action="store_true", help="exit 1 if there are denials, to use this as a gate before enforcing. The dry run may not log serverless compute, so test that enforced")
+    parser.add_argument("--fail-if-any", action="store_true", help="exit 1 if there are denials, to use this as a gate before enforcing. "
+                        "An empty list passes, so export as someone who can read the log. The dry run may not log serverless compute, so test that enforced")
     args = parser.parse_args()
 
-    # utf-8-sig accepts the byte order mark that PowerShell's > adds.
-    raw = Path(args.file).read_bytes() if args.file else sys.stdin.buffer.read()
-    text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+    try:
+        text = decode(Path(args.file).read_bytes() if args.file else sys.stdin.buffer.read())
+    except (OSError, UnicodeDecodeError) as error:
+        print(f"Can't read {args.file or 'the input'}: {error}", file=sys.stderr)
+        return 2
     if not text.strip():
         print("The input is empty, which isn't a clean result: gcloud prints [] when it finds nothing. Check that the gcloud command worked, then export again.", file=sys.stderr)
         return 2
-    entries = json.loads(text)
+    try:
+        entries = json.loads(text)
+    except ValueError as error:
+        print(f"The input isn't JSON ({error}). Export it with gcloud logging read ... --format=json.", file=sys.stderr)
+        return 2
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        print("The input isn't a list of log entries. Export it with gcloud logging read ... --format=json.", file=sys.stderr)
+        return 2
 
     groups = collections.defaultdict(list)
     for v in flatten(entries):
@@ -153,13 +175,14 @@ def main():
         times = sorted(i["time"] for i in items)
         methods = collections.Counter(i["method"] for i in items).most_common(3)
         addresses = sorted({i["address"] for i in items if i["address"]})
-        print(f"\n{len(items)}x  {mode}  {direction}  {service}  {reason}")
-        print(f"  perimeter: {short_name(perimeter)}")
-        print(f"  caller:    {principal} ({caller_kind(principal)})")
-        print(f"  from:      {describe(source) if source else 'no Google Cloud network recorded' + (', address ' + ', '.join(addresses[:3]) if addresses else '')}")
-        print(f"  to:        {describe(target)}")
-        print(f"  methods:   {', '.join(m for m, _ in methods)}")
-        print(f"  seen:      {times[0]} to {times[-1]}")
+        p = printable
+        print(f"\n{len(items)}x  {mode}  {direction}  {p(service)}  {p(reason)}")
+        print(f"  perimeter: {p(short_name(perimeter))}")
+        print(f"  caller:    {p(principal)} ({caller_kind(principal)})")
+        print(f"  from:      {p(describe(source)) if source else 'no Google Cloud network recorded' + (', address ' + p(', '.join(addresses[:3])) if addresses else '')}")
+        print(f"  to:        {p(describe(target))}")
+        print(f"  methods:   {p(', '.join(m for m, _ in methods))}")
+        print(f"  seen:      {p(times[0])} to {p(times[-1])}")
         print(f"  look at:   {advice(direction, reason, principal, source, target)}")
     return 1 if args.fail_if_any else 0
 

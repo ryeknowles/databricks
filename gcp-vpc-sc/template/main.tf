@@ -72,9 +72,10 @@ module "alerts" {
   source = "../modules/violation-alerts"
   count  = var.alert_emails == null ? 0 : 1
 
-  parent     = "organizations/${var.organization_id}"
-  project_id = var.admin_project_id
-  emails     = var.alert_emails
+  parent             = "organizations/${var.organization_id}"
+  project_id         = var.admin_project_id
+  emails             = var.alert_emails
+  ignored_principals = var.alert_ignored_principals
 }
 
 output "perimeter" {

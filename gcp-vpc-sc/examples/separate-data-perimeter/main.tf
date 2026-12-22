@@ -116,9 +116,11 @@ module "data" {
   bigquery_federation  = contains(var.data_services, "bigquery.googleapis.com")
 
   ingress_rules = {
+    # Clusters run in the workspace projects, on the host project's network. Both
+    # are listed, so the rule matches whichever project Google records as the source.
     "from-databricks-vpc" = {
       identity_type   = "ANY_IDENTITY"
-      source_projects = [var.vpc_host_project_number]
+      source_projects = concat([var.vpc_host_project_number], var.workspace_project_numbers)
       services        = local.data_access
     }
   }

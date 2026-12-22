@@ -109,11 +109,11 @@ Wait up to 30 minutes.
 
 **3. Turn it on.** Set `enabled = true` in the endpoint's `terraform.tfvars` and apply. Then attach the network connectivity configuration to each workspace: account console > **Workspaces** > your workspace > **Update Workspace** > **Network Connectivity Configuration**. Most changes reach serverless compute within 10 minutes, but it [can take up to 24 hours](https://docs.databricks.com/gcp/en/security/network/serverless-network-security/pl-google-apis).
 
-**4. Test, then drop the folder.** Prove the endpoint works on its own in an [enforced test perimeter](#test-serverless-rules-enforced) that admits the endpoint and not the folder. A staged removal in dry run isn't a test here: in a December 2026 test, the dry run didn't log serverless requests. When the test passes, delete `folder_scope`, apply, and watch the denial log. Databricks doesn't document whether its background maintenance uses your endpoint, so watch for the workspace service accounts in particular.
+**4. Test, then drop the folder.** Prove the endpoint works on its own in an [enforced test perimeter](#test-serverless-rules-enforced) that admits the endpoint and not the folder. A staged removal in dry run isn't a test here, because the dry run [may not log serverless requests](#test-serverless-rules-enforced). When the test passes, delete `folder_scope`, apply, and watch the denial log. Databricks doesn't document whether its background maintenance uses your endpoint, so watch for the workspace service accounts in particular.
 
 ### Which Google APIs?
 
-`google_apis` defaults to Cloud Storage. Add `bigquery.googleapis.com` if you federate BigQuery. An empty list covers every API that supports VPC Service Controls.
+The endpoint module's `google_apis` defaults to Cloud Storage. Add `bigquery.googleapis.com` if you federate BigQuery. An empty list covers every API that supports VPC Service Controls.
 
 ## Test serverless rules enforced
 

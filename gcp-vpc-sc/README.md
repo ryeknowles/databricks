@@ -16,7 +16,7 @@ With a perimeter in place, a stolen key or an over-broad IAM grant isn't enough 
 | Understand what a perimeter does, and what it doesn't | [Concepts](docs/concepts.md) |
 | Gather what you need and make three decisions | [Plan](docs/plan.md) |
 | Deploy it: dry run, test, enforce, roll back | [Deploy](docs/deploy.md) |
-| Add the rules to a perimeter you already have | [Existing perimeter](docs/deploy.md#add-the-rules-to-a-perimeter-you-already-have) |
+| Add the rules to a perimeter you already have | [Existing perimeter](docs/shared-perimeter.md) |
 | See the rules for clusters in your VPC | [Classic compute](docs/classic.md) |
 | See the rules for serverless, and choose between its two options | [Serverless compute](docs/serverless.md) |
 | Copy the configuration for a specific case | [Use cases](docs/use-cases.md) |
@@ -47,7 +47,7 @@ Keep the state in that bucket from the first apply: rolling back runs through Te
 
 Then use Databricks normally for a few days, [read the dry-run log](docs/deploy.md#3-read-the-dry-run-log), fix what it shows, and [enforce](docs/deploy.md#5-enforce).
 
-No Terraform? [`scripts/render_gcloud.py`](scripts/render_gcloud.py) writes the same rules as YAML and prints the `gcloud` commands. See [Deploy with gcloud](docs/deploy.md#deploy-with-gcloud). With `--annotate` it comments every Databricks project and account, and the projects you pass, and adds entries to switch on later, for a security team to review, and [`scripts/check_rules.py`](scripts/check_rules.py) checks the files with gcloud's own parser. See [Annotated files](docs/deploy.md#annotated-files).
+No Terraform? [`scripts/render_gcloud.py`](scripts/render_gcloud.py) writes the same rules as YAML and prints the `gcloud` commands ([Deploy with gcloud](docs/deploy.md#deploy-with-gcloud)). For files a security team reviews first, add `--annotate`: it comments every Databricks project and account, and writes entries to switch on later ([Annotated files](docs/deploy.md#annotated-files)). Then check the files with [`scripts/check_rules.py`](scripts/check_rules.py), which uses gcloud's own parser.
 
 ## Use cases
 
@@ -84,7 +84,7 @@ Each has a ready-made block for `terraform.tfvars`.
 
 ## Before you rely on it
 
-- **Start in dry run, whatever this guide says.** Databricks' documentation says the controls a deployment needs [vary and can change over time](https://docs.databricks.com/gcp/en/lakehouse-architecture/deployment-guide/network), and that it doesn't offer a fixed least-privilege configuration with an SLA. Your dry-run log is the real test, except for serverless compute: in a December 2026 test the dry run didn't log requests from serverless SQL warehouses at all. [Test serverless rules enforced](docs/serverless.md#test-serverless-rules-enforced) instead.
+- **Start in dry run, whatever this guide says.** Databricks' documentation says the controls a deployment needs [vary and can change over time](https://docs.databricks.com/gcp/en/lakehouse-architecture/deployment-guide/network), and that it doesn't offer a fixed least-privilege configuration with an SLA. Your dry-run log is the real test, except for serverless compute: the dry run [may not log](docs/serverless.md#test-serverless-rules-enforced) requests from serverless SQL warehouses, so test serverless rules enforced instead.
 - **Not everything here has been tested live.** [TESTING.md](TESTING.md) says what was tested, what comes from documentation only, and what's narrower than Databricks' own example.
 - This is a community project. It isn't an official Databricks or Google product, and neither supports it.
 

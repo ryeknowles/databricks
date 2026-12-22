@@ -70,8 +70,10 @@
       methodSelectors:
       - method: "*"
     ## Switch on for Lakehouse Federation to BigQuery, as --bigquery-federation does, and add the BigQuery
-    ## projects to resources. Databricks' federation page also lists bigquerystorage.googleapis.com: add it
-    ## too if the perimeter restricts it (untested).
+    ## projects to resources. Databricks' federation page also lists bigquerystorage.googleapis.com. Google
+    ## protects it along with BigQuery, so it needs no restricted-services entry. A rule names services one by
+    ## one, so a request from outside is refused unless a rule names it, and Databricks says federated queries
+    ## need it. If a federated query fails, look for it in the violation log and add it (untested).
     # - serviceName: "bigquery.googleapis.com"
     #   methodSelectors:
     #   - method: "*"
@@ -100,8 +102,10 @@
       methodSelectors:
       - method: "*"
     ## Switch on for Lakehouse Federation to BigQuery, as --bigquery-federation does, and add the BigQuery
-    ## projects to resources. Databricks' federation page also lists bigquerystorage.googleapis.com: add it
-    ## too if the perimeter restricts it (untested).
+    ## projects to resources. Databricks' federation page also lists bigquerystorage.googleapis.com. Google
+    ## protects it along with BigQuery, so it needs no restricted-services entry. A rule names services one by
+    ## one, so a request from outside is refused unless a rule names it, and Databricks says federated queries
+    ## need it. If a federated query fails, look for it in the violation log and add it (untested).
     # - serviceName: "bigquery.googleapis.com"
     #   methodSelectors:
     #   - method: "*"

@@ -36,9 +36,9 @@ variable "existing_perimeter" {
   validation {
     condition = var.existing_perimeter == null ? true : (
       length(concat(var.staged.compute_project_numbers, var.staged.data_project_numbers, var.staged.restricted_services)) == 0 &&
-      var.vpc_accessible_services == null
+      var.vpc_accessible_services == null && var.staged.vpc_accessible_services == null
     )
-    error_message = "With existing_perimeter, the owner manages the perimeter's projects, protected services and VPC accessible services. staged can only remove rules, and vpc_accessible_services must be null."
+    error_message = "With existing_perimeter, the owner manages the perimeter's projects, protected services and VPC accessible services. staged can only remove rules, and vpc_accessible_services and staged.vpc_accessible_services must be null."
   }
 }
 
@@ -106,22 +106,18 @@ variable "excluded_project_numbers" {
 }
 
 variable "restricted_services" {
-  description = "Google APIs the perimeter protects. The default is the APIs that Databricks' example ingress rule allows. Protecting bigquery.googleapis.com also protects the BigQuery Storage, Reservation and Connection APIs."
+  description = "Google APIs the perimeter protects. Null means the APIs that Databricks' example ingress rule allows: BigQuery, Cloud KMS, Resource Manager, Compute Engine, IAM, Cloud Logging, Service Usage and Cloud Storage. With existing_perimeter, set it to what that perimeter protects. Protecting bigquery.googleapis.com also protects the BigQuery Storage, Reservation and Connection APIs."
   type        = list(string)
-  default = [
-    "bigquery.googleapis.com",
-    "cloudkms.googleapis.com",
-    "cloudresourcemanager.googleapis.com",
-    "compute.googleapis.com",
-    "iam.googleapis.com",
-    "logging.googleapis.com",
-    "serviceusage.googleapis.com",
-    "storage.googleapis.com",
-  ]
+  default     = null
 
   validation {
-    condition     = contains(var.restricted_services, "storage.googleapis.com")
+    condition     = var.restricted_services == null || contains(coalesce(var.restricted_services, []), "storage.googleapis.com")
     error_message = "Without storage.googleapis.com the perimeter doesn't protect the workspace bucket or your Unity Catalog data."
+  }
+
+  validation {
+    condition     = var.existing_perimeter == null || var.restricted_services != null
+    error_message = "With existing_perimeter, set restricted_services to the services that perimeter protects. The rules name only those, and the module can't read them from the perimeter."
   }
 }
 
@@ -209,7 +205,7 @@ variable "serverless" {
 }
 
 variable "bigquery_federation" {
-  description = "Also admit the Databricks control plane and serverless compute to BigQuery in the perimeter's projects. Classic compute that reads BigQuery in the same perimeter doesn't need this."
+  description = "Also admit the Databricks control plane to BigQuery in your data projects, and serverless compute to BigQuery in the perimeter's projects. The control-plane rule for your compute projects has BigQuery already. Classic compute that reads BigQuery in the same perimeter doesn't need this."
   type        = bool
   default     = false
 }
@@ -306,6 +302,11 @@ variable "ingress_rules" {
   }
 
   validation {
+    condition     = alltrue([for r in values(var.ingress_rules) : r.identity_type == null || contains(["ANY_IDENTITY", "ANY_USER_ACCOUNT", "ANY_SERVICE_ACCOUNT"], coalesce(r.identity_type, "-"))])
+    error_message = "identity_type is ANY_IDENTITY, ANY_USER_ACCOUNT or ANY_SERVICE_ACCOUNT."
+  }
+
+  validation {
     condition = alltrue([for r in values(var.ingress_rules) :
       r.from_anywhere != (length(concat(r.source_projects, r.source_networks, r.source_access_levels, r.source_psc_endpoints)) > 0)
     ])
@@ -326,7 +327,7 @@ variable "ingress_rules" {
 
   validation {
     condition = alltrue(flatten([for r in values(var.ingress_rules) : [
-      for s in keys(r.services) : s == "*" || contains(concat(var.restricted_services, var.staged.restricted_services), s)
+      for s in keys(r.services) : s == "*" || contains(concat(local.restricted_services, var.staged.restricted_services), s)
     ]]))
     error_message = "An ingress rule names a service that isn't in restricted_services. The perimeter doesn't protect that service, so the rule would do nothing."
   }
@@ -383,13 +384,18 @@ variable "egress_rules" {
   }
 
   validation {
+    condition     = alltrue([for r in values(var.egress_rules) : r.identity_type == null || contains(["ANY_IDENTITY", "ANY_USER_ACCOUNT", "ANY_SERVICE_ACCOUNT"], coalesce(r.identity_type, "-"))])
+    error_message = "identity_type is ANY_IDENTITY, ANY_USER_ACCOUNT or ANY_SERVICE_ACCOUNT."
+  }
+
+  validation {
     condition     = alltrue([for r in values(var.egress_rules) : length(r.project_numbers) > 0 && alltrue([for n in r.project_numbers : can(regex("^[0-9]+$", n))])])
     error_message = "Each egress rule lists the project numbers it can reach. Reaching every project would defeat the perimeter."
   }
 
   validation {
     condition = alltrue(flatten([for r in values(var.egress_rules) : [
-      for s in keys(r.services) : s == "*" || contains(concat(var.restricted_services, var.staged.restricted_services), s)
+      for s in keys(r.services) : s == "*" || contains(concat(local.restricted_services, var.staged.restricted_services), s)
     ]]))
     error_message = "An egress rule names a service that isn't in restricted_services. The perimeter doesn't protect that service, so the rule would do nothing."
   }
@@ -421,14 +427,20 @@ variable "vpc_accessible_services" {
 }
 
 variable "staged" {
-  description = "Tightening to test in dry run while the current rules stay enforced: projects and services to add, and rule titles to remove. Once the dry-run log is clean, make each change in its own variable and empty this one."
+  description = "Tightening to test in dry run while the current rules stay enforced: projects and services to add, rule titles to remove, and a vpc_accessible_services list for the dry run only (null, not [], to leave it out: [] allows no API). Once the dry-run log is clean, make each change in its own variable and empty this one."
   type = object({
     compute_project_numbers = optional(list(string), [])
     data_project_numbers    = optional(list(string), [])
     restricted_services     = optional(list(string), [])
     remove_rules            = optional(list(string), [])
+    vpc_accessible_services = optional(list(string))
   })
   default = {}
+
+  validation {
+    condition     = length(setintersection(var.staged.compute_project_numbers, var.staged.data_project_numbers)) == 0
+    error_message = "List each staged project once, in compute_project_numbers or data_project_numbers."
+  }
 
   validation {
     condition = length(setintersection(

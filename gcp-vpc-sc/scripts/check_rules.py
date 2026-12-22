@@ -104,8 +104,11 @@ def gcloud_python():
     gcloud = find_gcloud()
     if not gcloud:
         return None
-    with tempfile.TemporaryDirectory() as empty:
-        info = subprocess.run([gcloud, "info", "--format=json"], capture_output=True, text=True, env=minimal_environment(), cwd=empty)
+    try:
+        with tempfile.TemporaryDirectory() as empty:
+            info = subprocess.run([gcloud, "info", "--format=json"], capture_output=True, text=True, env=minimal_environment(), cwd=empty)
+    except OSError:
+        return None
     if info.returncode:
         return None
     try:
@@ -127,12 +130,18 @@ def parse_with_gcloud(runtime, items):
     # -I leaves the current folder and PYTHON* variables out of the module search, and the
     # parser runs in an empty folder, so a json.py or similar next to the rule files can't
     # run in place of a module. gcloud's own folders go in through argv.
-    with tempfile.TemporaryDirectory() as empty:
-        result = subprocess.run([python, "-I", "-c", PARSER, json.dumps(paths), json.dumps(items)],
-                                capture_output=True, text=True, env=env, cwd=empty)
+    try:
+        with tempfile.TemporaryDirectory() as empty:
+            result = subprocess.run([python, "-I", "-c", PARSER, json.dumps(paths), json.dumps(items)],
+                                    capture_output=True, text=True, env=env, cwd=empty)
+    except OSError as error:
+        raise RuntimeError(f"couldn't start gcloud's Python, {python}: {error}") from error
     if result.returncode:
         raise RuntimeError("couldn't run gcloud's parser: " + (result.stderr.strip().splitlines() or ["no output"])[-1])
-    return json.loads(result.stdout)
+    try:
+        return json.loads(result.stdout)
+    except ValueError as error:
+        raise RuntimeError(f"couldn't read what gcloud's parser printed: {error}") from error
 
 
 def parser_available():
@@ -197,7 +206,8 @@ def main(argv=None):
             return 1
         runtime = gcloud_python()
         if not runtime:
-            print("FAIL  gcloud isn't installed or didn't answer `gcloud info`. Install the Google Cloud SDK, or add --no-gcloud.")
+            print("FAIL  " + ("gcloud didn't answer `gcloud info`, or didn't say where its Python is. Check `gcloud info` works, or add --no-gcloud."
+                              if find_gcloud() else "gcloud isn't on the search path. Install the Google Cloud SDK, or add --no-gcloud."))
             return 1
 
     with tempfile.TemporaryDirectory() as folder:
@@ -241,6 +251,9 @@ def main(argv=None):
                 results = parse_with_gcloud(runtime, jobs)
             except RuntimeError as error:
                 print(f"FAIL  {error}. Add --no-gcloud to skip this check.")
+                return 1
+            if len(results) != len(labels):
+                print(f"FAIL  gcloud's parser returned {len(results)} results for {len(labels)} files. Add --no-gcloud to skip this check.")
                 return 1
             for label, result in zip(labels, results):
                 if "error" in result:

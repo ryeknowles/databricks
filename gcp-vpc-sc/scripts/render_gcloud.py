@@ -37,7 +37,13 @@ import sys
 import textwrap
 from pathlib import Path
 
-CATALOG = json.loads((Path(__file__).resolve().parent.parent / "modules" / "databricks-vpc-sc" / "regions.json").read_text(encoding="utf-8"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from repo_data import CATALOG, decode  # noqa: E402
+
+CREATION_REGION = CATALOG["workspace_creation_region"]
+
+# Printed before every set of commands.
+SHELL_NOTE = "The commands below are for bash. In PowerShell, end each continued line with a backtick (`) instead of a backslash."
 
 SERVICES = [
     "bigquery.googleapis.com",
@@ -49,7 +55,7 @@ SERVICES = [
     "serviceusage.googleapis.com",
     "storage.googleapis.com",
 ]
-LOG_DELIVERY = "serviceAccount:log-delivery@databricks-prod-master.iam.gserviceaccount.com"
+LOG_DELIVERY = CATALOG["audit_log_delivery_identity"]
 
 # For --annotate: what each kind of Databricks project is, and what each rule is for.
 FIELD_NAMES = {
@@ -148,7 +154,7 @@ def build_all(args):
         return [{"resource": f"projects/{n}"} for n in unique(values)]
 
     control_plane = numbers("control_plane_projects") + numbers("unity_catalog_projects")
-    creation = CATALOG["regions"]["us-central1"]["control_plane_projects"] if args.workspace_creation else []
+    creation = CATALOG["regions"][CREATION_REGION]["control_plane_projects"] if args.workspace_creation else []
     everything = args.compute_project + args.data_project
     data_services = {"storage.googleapis.com": ["*"]}
     if args.bigquery_federation:
@@ -256,7 +262,7 @@ def build_annotated(args, restricted):
     titled = {r["title"]: r for r in ingress + egress}
     if (rule := titled.get("databricks-control-plane")) is not None:
         sources = rule["ingressFrom"]["sources"]
-        creation = [f"projects/{n}" for n in CATALOG["regions"]["us-central1"]["control_plane_projects"]]
+        creation = [f"projects/{n}" for n in CATALOG["regions"][CREATION_REGION]["control_plane_projects"]]
         missing = [p for p in creation if {"resource": p} not in sources]
         for i, project in enumerate(missing):
             sources.append(SwitchOn({"resource": project}, None if i else
@@ -272,8 +278,10 @@ def build_annotated(args, restricted):
             if (rule := titled.get(title)) is not None:
                 rule["ingressTo"]["operations"].append(SwitchOn(operation("bigquery.googleapis.com"),
                     "Switch on for Lakehouse Federation to BigQuery, as --bigquery-federation does, and add the BigQuery projects to "
-                    "resources. Databricks' federation page also lists bigquerystorage.googleapis.com: add it too if the perimeter "
-                    "restricts it (untested)."))
+                    "resources. Databricks' federation page also lists bigquerystorage.googleapis.com. Google protects it along "
+                    "with BigQuery, so it needs no restricted-services entry. A rule names services one by one, so a request from "
+                    "outside is refused unless a rule names it, and Databricks says federated queries need it. If a federated "
+                    "query fails, look for it in the violation log and add it (untested)."))
                 if title != "databricks-control-plane-data" and "identities" in rule["ingressFrom"]:
                     rule["ingressFrom"]["identities"].append(SwitchOn(PLACEHOLDER_CONNECTION,
                         "With BigQuery switched on: Databricks' federation page says the connector gets its tokens from the "
@@ -410,6 +418,8 @@ def annotated_yaml(rules, args, titles=None):
     notes = {r.get("title"): rule_notes(r) for r in (enabled(r) for r in rules) if isinstance(r, dict)}
     title = None
     for text, column, note in to_lines(rules):
+        if text.startswith("- "):
+            title = None
         if match := re.match(r'^- title: (".*")$', text):
             title = json.loads(match.group(1))
             lines.append("")
@@ -456,7 +466,16 @@ def commands(args, out, ingress, egress, restricted=None):
         *[f"  --perimeter-{d}-policies={shell_path(out / (d + '.yaml'))}" for d, rules in (("ingress", ingress), ("egress", egress)) if rules],
     ])
     update = CONTINUE.join(rule_flags("set", ingress, egress, out))
+    if restricted is not None and "storage.googleapis.com" not in restricted:
+        enforce = ("3. Don't enforce it yet. The perimeter doesn't restrict storage.googleapis.com, so it\n"
+                   "   doesn't protect the buckets in its projects. Restrict it, with the Cloud Storage rules,\n"
+                   "   in the dry run first, and generate the files again.")
+    else:
+        enforce = ("3. Once the dry-run log is clean, enforce it:\n\n"
+                   f"gcloud access-context-manager perimeters dry-run enforce {args.name} --policy=POLICY_NUMBER")
     return f"""
+{SHELL_NOTE}
+
 1. Create the perimeter in dry run. Nothing is blocked:
 
 gcloud access-context-manager perimeters dry-run create {args.name} \\
@@ -472,16 +491,19 @@ gcloud access-context-manager perimeters dry-run update {args.name} \\
   --policy=POLICY_NUMBER \\
 {update}
 
-3. Once the dry-run log is clean, enforce it:
-
-gcloud access-context-manager perimeters dry-run enforce {args.name} --policy=POLICY_NUMBER
+{enforce}
 """
 
 
 def read_json(path):
-    # Accepts the byte order marks that PowerShell's > adds.
-    raw = Path(path).read_bytes()
-    return json.loads(raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"))
+    """An export from gcloud ... --format=json, or exit with a message saying what's wrong."""
+    try:
+        return json.loads(decode(Path(path).read_bytes()))
+    except OSError as error:
+        sys.exit(f"Can't read {path}: {error}")
+    except ValueError as error:
+        sys.exit(f"{path} isn't JSON ({error}). Export the perimeter with: "
+                 "gcloud access-context-manager perimeters describe NAME --policy=POLICY --format=json")
 
 
 def starting_config(perimeter):
@@ -552,7 +574,7 @@ def merge_commands(perimeter, has_dry_run, out, ingress, egress, config=None):
     config = enforced if config is None else config
     update = rule_flags("set", ingress, egress, out)
     if perimeter.get("etag"):
-        update.append(f"  --etag={perimeter['etag']}")
+        update.append(f"  --etag={shlex.quote(str(perimeter['etag']))}")
     undo = rule_flags("set", enforced.get("ingressPolicies"), enforced.get("egressPolicies"), out, ("before-ingress.yaml", "before-egress.yaml"))
     undo += restore_flags(enforced)
     vpc_note = ("\n\nThe dry run's VPC accessible services differ from the enforced ones, and this command\n"
@@ -567,6 +589,8 @@ def merge_commands(perimeter, has_dry_run, out, ingress, egress, config=None):
     start = ("" if has_dry_run else
              "The perimeter has no separate dry run yet, so gcloud creates one from its\n   enforced configuration plus these files. ")
     return f"""
+{SHELL_NOTE}
+
 The files hold the perimeter's own rules followed by Databricks' rules. gcloud's
 --set-ingress-policies and --set-egress-policies replace the whole list, so a file
 without the existing rules would delete them. Review the files with the
@@ -608,7 +632,8 @@ def parse_args(argv=None):
     parser.add_argument("--serverless-psc-endpoint", action="append", default=[], metavar="URI", help="admit a dedicated endpoint; repeat for more")
     parser.add_argument("--serverless-identity", action="append", default=[], metavar="IDENTITY", help="for example serviceAccount:NAME@PROJECT.iam.gserviceaccount.com; repeat for more")
     parser.add_argument("--any-serverless-identity", action="store_true", help="don't limit serverless access to named identities")
-    parser.add_argument("--bigquery-federation", action="store_true", help="also admit the control plane and serverless compute to BigQuery")
+    parser.add_argument("--bigquery-federation", action="store_true", help="also admit the control plane to BigQuery in your data projects, and serverless compute to BigQuery "
+                             "(the control-plane rule for your compute projects has BigQuery already)")
     parser.add_argument("--audit-log-project", action="append", default=[], metavar="NUMBER", help="perimeter project with the audit log bucket")
     parser.add_argument("--system-tables-egress", action="store_true",
                         help="let classic compute reach Databricks' system tables project; only if the dry-run log shows it's needed")
@@ -619,15 +644,17 @@ def parse_args(argv=None):
                              "Rules for other services are left out, or with --annotate written as entries to switch on later")
     parser.add_argument("--label", action="append", default=[], metavar="VALUE=TEXT",
                         help="with --annotate, the comment for one of your projects or accounts, for example 111111111111=prod workspace project")
-    parser.add_argument("--name", default="databricks", help="perimeter name (default: databricks)")
+    parser.add_argument("--name", default="databricks", help="perimeter name: a letter, then letters, digits and underscores (default: databricks)")
     parser.add_argument("--merge-with", type=Path, metavar="FILE",
                         help="add the rules to an existing perimeter: JSON from gcloud access-context-manager perimeters describe NAME --policy=POLICY --format=json")
     parser.add_argument("--out", type=Path, default=Path("out"), help="output folder (default: out)")
     args = parser.parse_args(argv)
 
     for value in args.compute_project + args.data_project + args.audit_log_project:
-        if not value.isdigit():
+        if not re.fullmatch(r"[0-9]+", value):
             parser.error(f"{value!r} is not a project number. Find it with: gcloud projects describe PROJECT_ID --format='value(projectNumber)'")
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,49}", args.name):
+        parser.error(f"{args.name!r} isn't a perimeter name: start with a letter, then up to 49 letters, digits and underscores")
     if not args.compute_project + args.data_project:
         parser.error("give at least one --compute-project or --data-project")
     if set(args.compute_project) & set(args.data_project):
@@ -700,7 +727,7 @@ def main():
     restricted = set(SERVICES)
     if args.merge_with:
         perimeter = read_json(args.merge_with)
-        if perimeter.get("name", "").count("/") != 3 or "/servicePerimeters/" not in perimeter["name"]:
+        if not isinstance(perimeter, dict) or not re.fullmatch(r"accessPolicies/[0-9]+/servicePerimeters/[A-Za-z][A-Za-z0-9_]*", str(perimeter.get("name"))):
             sys.exit(f"{args.merge_with} isn't a perimeter. Export one with: gcloud access-context-manager perimeters describe NAME --policy=POLICY --format=json")
         config, has_dry_run = starting_config(perimeter)
         restricted = set(config.get("restrictedServices", []))

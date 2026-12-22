@@ -98,7 +98,11 @@ resource "google_access_context_manager_service_perimeter_ingress_policy" "this"
   }
 
   # Enforce only what has been in the dry run.
-  depends_on = [google_access_context_manager_service_perimeter_dry_run_ingress_policy.this]
+  # Enforced rules go in once the whole dry run is written, ingress and egress.
+  depends_on = [
+    google_access_context_manager_service_perimeter_dry_run_ingress_policy.this,
+    google_access_context_manager_service_perimeter_dry_run_egress_policy.this,
+  ]
 }
 
 resource "google_access_context_manager_service_perimeter_dry_run_egress_policy" "this" {
@@ -156,7 +160,11 @@ resource "google_access_context_manager_service_perimeter_egress_policy" "this" 
     }
   }
 
-  depends_on = [google_access_context_manager_service_perimeter_dry_run_egress_policy.this]
+  # Enforced rules go in once the whole dry run is written, ingress and egress.
+  depends_on = [
+    google_access_context_manager_service_perimeter_dry_run_ingress_policy.this,
+    google_access_context_manager_service_perimeter_dry_run_egress_policy.this,
+  ]
 }
 
 # Checks that apply in both modes, so they can't sit on the perimeter resource.

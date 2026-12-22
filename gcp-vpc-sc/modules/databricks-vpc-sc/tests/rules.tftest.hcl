@@ -346,6 +346,56 @@ run "warns_about_any_identity_from_the_folder" {
   }
 }
 
+run "vpc_accessible_services_can_be_tried_in_the_dry_run" {
+  command = plan
+  variables {
+    enforce = true
+    staged  = { vpc_accessible_services = ["RESTRICTED-SERVICES"] }
+  }
+
+  assert {
+    condition     = google_access_context_manager_service_perimeter.this[0].spec[0].vpc_accessible_services[0].allowed_services == toset(["RESTRICTED-SERVICES"])
+    error_message = "The staged list should limit the dry run."
+  }
+  assert {
+    condition     = length(google_access_context_manager_service_perimeter.this[0].status[0].vpc_accessible_services) == 0
+    error_message = "The enforced configuration should stay unlimited until vpc_accessible_services is set."
+  }
+}
+
+run "default_services_when_unset" {
+  command = plan
+
+  assert {
+    condition     = contains(google_access_context_manager_service_perimeter.this[0].spec[0].restricted_services, "compute.googleapis.com") && length(google_access_context_manager_service_perimeter.this[0].spec[0].restricted_services) == 8
+    error_message = "With restricted_services unset, the perimeter should protect the eight default APIs."
+  }
+}
+
+run "rejects_an_unknown_ingress_identity_type" {
+  command         = plan
+  expect_failures = [var.ingress_rules]
+  variables {
+    ingress_rules = { scanner = { identity_type = "ANY_USER", source_projects = ["555555555555"], services = { "storage.googleapis.com" = ["*"] } } }
+  }
+}
+
+run "rejects_an_unknown_egress_identity_type" {
+  command         = plan
+  expect_failures = [var.egress_rules]
+  variables {
+    egress_rules = { export = { identity_type = "ANY_SERVICE", project_numbers = ["999"], services = { "storage.googleapis.com" = ["*"] } } }
+  }
+}
+
+run "rejects_a_project_staged_twice" {
+  command         = plan
+  expect_failures = [var.staged]
+  variables {
+    staged = { compute_project_numbers = ["444444444444"], data_project_numbers = ["444444444444"] }
+  }
+}
+
 run "rejects_serverless_without_source" {
   command         = plan
   expect_failures = [var.serverless]

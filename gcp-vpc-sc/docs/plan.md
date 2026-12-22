@@ -145,6 +145,6 @@ done
 
 `servicePerimeter` is the enforced perimeter, `servicePerimeterDryRun` the dry run's, and `restrictedResource` the project or folder that puts yours in it. If `gcloud` doesn't know the command, run `gcloud components update`.
 
-If a perimeter already holds your projects, [add the rules to it](deploy.md#add-the-rules-to-a-perimeter-you-already-have) instead of creating a second one. Google refuses a second perimeter for a project that's listed by name. For a project that's in through a folder, it doesn't: [the project's own listing wins](https://docs.cloud.google.com/vpc-service-controls/docs/folder-membership), so enforcing this template would take the project out of the other team's perimeter.
+If a perimeter already holds your projects, [add the rules to it](shared-perimeter.md) instead of creating a second one. Google refuses a second perimeter for a project that's listed by name. For a project that's in through a folder, it doesn't: [the project's own listing wins](https://docs.cloud.google.com/vpc-service-controls/docs/folder-membership), so enforcing this template would take the project out of the other team's perimeter.
 
 Next: [Deploy](deploy.md)

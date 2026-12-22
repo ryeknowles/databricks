@@ -107,6 +107,22 @@ run "rejects_vpc_accessible_services" {
   }
 }
 
+run "needs_the_owners_restricted_services" {
+  command         = plan
+  expect_failures = [var.restricted_services]
+  variables {
+    restricted_services = null
+  }
+}
+
+run "rejects_a_staged_vpc_accessible_services_list" {
+  command         = plan
+  expect_failures = [var.existing_perimeter]
+  variables {
+    staged = { vpc_accessible_services = ["RESTRICTED-SERVICES"] }
+  }
+}
+
 run "rejects_full_perimeter_name" {
   command         = plan
   expect_failures = [var.existing_perimeter]

@@ -15,9 +15,15 @@ terraform.tfvars
 
 # Written by the commands in docs/. They hold project numbers and email
 # addresses, and a saved plan holds every value in terraform.tfvars.
+# "plan" matches a saved plan in any folder, which is where the docs save it.
 plan
 denials.json
 perimeter.json
+# render_gcloud.py writes these, into out/ by default or wherever --out says.
+ingress.yaml
+egress.yaml
+before-ingress.yaml
+before-egress.yaml
 
 # Commit this one in your own copy of template/. Here it would pin a platform.
 .terraform.lock.hcl

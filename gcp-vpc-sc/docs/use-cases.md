@@ -1,6 +1,6 @@
 # Use cases
 
-Each section says when to use it, what to add to `terraform.tfvars`, and what to check. The linked files are complete blocks to paste. If your file already has that variable, merge them: for `ingress_rules` and `egress_rules`, put all your rules in one map.
+Each section says when to use it, what to add to `terraform.tfvars`, and what to check. The linked files are complete blocks to paste. Terraform refuses a variables file that sets the same variable twice ("Attribute redefined"), so keep one block for each variable: if yours already has it, merge the two. `ingress_rules` and `egress_rules` are maps: put all your rules in one map each.
 
 | Compute | Data and keys | People and tools |
 |---|---|---|
@@ -90,7 +90,7 @@ If another team owns the data perimeter, send them the `data` part of the exampl
 | Inside the perimeter | No extra rule | [`use-cases/bigquery-federation.tfvars`](../template/use-cases/bigquery-federation.tfvars) |
 | Outside the perimeter | [`use-cases/bigquery-in-another-project.tfvars`](../template/use-cases/bigquery-in-another-project.tfvars) | No rule: both ends are outside. If the dataset is in someone else's perimeter, they need to admit you |
 
-`bigquery_federation = true` also lets the control plane reach BigQuery, which Databricks lists as needed for federation. The identity is the service account whose key is in the connection, so add it to `serverless.other_identities`.
+`bigquery_federation = true` also lets the control plane reach BigQuery in your data projects, which Databricks lists as needed for federation. The rule for your compute projects has BigQuery already, as Databricks' example rule does. The identity is the service account whose key is in the connection, so add it to `serverless.other_identities`.
 
 **Check:** query a table. Don't rely on **Test connection**: Databricks says it [doesn't use the BigQuery Storage API](https://docs.databricks.com/gcp/en/query-federation/bigquery), which is what reads the rows.
 
@@ -156,7 +156,7 @@ The folder sets organization policies on everything in it, such as the locations
 |---|---|---|
 | Administrators on the office network or VPN | Access level with the public egress addresses, plus a group | Both who and where are checked |
 | People or tools in another VPC, or on-premises through Interconnect or VPN into one | `source_projects` with that VPC's project | Google sees the VPC, not a public address. A plain range such as `10.0.0.0/8` in an access level doesn't match: private IPv4 ranges [need the VPC network named too](https://cloud.google.com/access-context-manager/docs/create-basic-access-level), which this module doesn't build, so it rejects them |
-| CI/CD on hosted runners | The pipeline's service account, `from_anywhere = true` | The addresses change. This relies on the identity alone, so use keyless sign-in, and limit the services if you can |
+| CI/CD on hosted runners | The pipeline's service account, `from_anywhere = true` | The addresses change. This relies on the identity alone, so use keyless sign-in, and set `services` to the APIs the pipeline calls: `{"*" = ["*"]}` would admit every API for that identity from anywhere |
 | CI/CD on your own runners | Access level or `source_projects` | Tighter than the row above |
 
 **Check:** each person opens a bucket in the console from where they normally work. Run the pipeline end to end.

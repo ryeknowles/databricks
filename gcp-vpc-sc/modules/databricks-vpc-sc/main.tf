@@ -38,10 +38,10 @@ resource "google_access_context_manager_service_perimeter" "this" {
     restricted_services = local.configs.dry_run.services
 
     dynamic "vpc_accessible_services" {
-      for_each = var.vpc_accessible_services == null ? [] : [1]
+      for_each = local.configs.dry_run.vpc == null ? [] : [1]
       content {
         enable_restriction = true
-        allowed_services   = var.vpc_accessible_services
+        allowed_services   = local.configs.dry_run.vpc
       }
     }
 
@@ -118,10 +118,10 @@ resource "google_access_context_manager_service_perimeter" "this" {
       restricted_services = local.configs.enforced.services
 
       dynamic "vpc_accessible_services" {
-        for_each = var.vpc_accessible_services == null ? [] : [1]
+        for_each = local.configs.enforced.vpc == null ? [] : [1]
         content {
           enable_restriction = true
-          allowed_services   = var.vpc_accessible_services
+          allowed_services   = local.configs.enforced.vpc
         }
       }
 

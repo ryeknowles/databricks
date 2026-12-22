@@ -49,6 +49,17 @@ variable "retention_days" {
   default     = 90
 }
 
+variable "ignored_principals" {
+  description = "Email addresses of principals whose changes don't send an alert, such as the service account of the pipeline that applies the perimeter. Their changes still go to the log bucket. Leave empty to be told about every change, including your own applies."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for p in var.ignored_principals : can(regex("^[^@\\s\"]+@[^@\\s\"]+$", p))])
+    error_message = "ignored_principals are email addresses, without a prefix such as serviceAccount:."
+  }
+}
+
 variable "emails" {
   description = "Addresses to email when an enforced perimeter refuses a request, and when someone changes a perimeter or access level. Empty creates no alerts."
   type        = list(string)
@@ -155,9 +166,14 @@ resource "google_logging_metric" "changes" {
   description = "Changes to perimeters, access levels and access policies, and failed attempts."
 
   # In a real log, each change wrote one entry, marked as both first and last, and
-  # each failed attempt wrote one with no operation. Google also documents separate
-  # entries for the start and the end. This counts each of these once.
-  filter = "${local.change_filter} AND (operation.first=true OR NOT operation.last=true)"
+  # each failed attempt wrote one with no operation. An operation that writes more
+  # than one entry marks its first and its last. This counts each change and each
+  # failed attempt once: the first entry of an operation, or an entry with none.
+  filter = join(" AND ", compact([
+    local.change_filter,
+    "(operation.first=true OR NOT operation.id:*)",
+    length(var.ignored_principals) == 0 ? "" : "NOT (${join(" OR ", [for p in var.ignored_principals : "protoPayload.authenticationInfo.principalEmail=\"${p}\""])})",
+  ]))
 
   metric_descriptor {
     metric_kind = "DELTA"

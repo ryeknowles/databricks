@@ -21,7 +21,7 @@ cd template
 cp terraform.tfvars.example terraform.tfvars
 ```
 
-Replace every value in `terraform.tfvars`, then add the blocks from [`use-cases/`](../template/use-cases) that apply to you. The files are complete blocks to paste, not files to layer: a second `serverless = {...}` replaces the first.
+Replace every value in `terraform.tfvars`, then add the blocks from [`use-cases/`](../template/use-cases) that apply to you. The files are complete blocks to paste, not files to layer: Terraform refuses a variables file that sets the same variable twice, so merge a block into the one you have.
 
 Uncomment the `backend` in [`main.tf`](../template/main.tf) to keep the state in a bucket outside the perimeter.
 
@@ -86,7 +86,7 @@ Without `--freshness`, the command covers only the last day.
 
 In testing, entries appeared one to two minutes after the request. During a new workspace's first cluster start, expect a group of `logging.googleapis.com` entries from `databricks-compute@PROJECT.iam.gserviceaccount.com` with the address `private` and `NO_MATCHING_ACCESS_LEVEL`. In the test here, none occurred when the cluster restarted under enforcement, and it started.
 
-The script groups the entries and says what each is likely to be. An empty file is an error, not a clean result: `gcloud` writes `[]` when it finds nothing.
+The script groups the entries and says what each is likely to be. An empty file is an error, not a clean result: `gcloud` writes `[]` when it finds nothing. With `--fail-if-any`, it exits 1 when there are denials, for use as a gate before enforcing. `[]` passes that gate, so do the check below first.
 
 **Don't trust an empty result until you've checked that you can read the log.** In a December 2026 test, an account without permission to read an organization's logs got `[]`, with no error. Ask for something that must be there, with the same `--project`:
 
@@ -115,7 +115,7 @@ For each group, decide whether the caller **should** have access. Don't add a ru
 
 | If it's | Then |
 |---|---|
-| Databricks, and you use the feature | Set the module variable the script names |
+| Databricks, and you use the feature | Set the variable the script names, or with gcloud the flag it names. If it names none, check `regions` and `serverless` |
 | Your own person, pipeline or tool | Add an `ingress_rules` entry, as narrow as you can |
 | Something inside that needs a project outside | Add an `egress_rules` entry, or move that project in |
 | Nobody can explain it | Leave it, and find out before you enforce |
@@ -130,6 +130,7 @@ Apply, wait, and go back to step 3.
 - [ ] At least two administrators are covered by an access level, and have checked it from where they work.
 - [ ] The pipeline that would run the rollback is covered by a rule, or runs from outside and never touches a project in the perimeter.
 - [ ] The Terraform state is outside the perimeter.
+- [ ] The people who would roll back in production have done it once in a dev perimeter.
 - [ ] Every account the rules name still exists. A deleted one [can block the rollback](#if-the-perimeter-names-a-deleted-account).
 - [ ] Someone is watching the alert, and the on-call team knows the date.
 
@@ -167,11 +168,11 @@ If Terraform isn't available, take the projects out of the enforced configuratio
 gcloud access-context-manager perimeters update databricks --policy=POLICY_NUMBER --clear-resources
 ```
 
-This empties only the enforced configuration, and takes every project out of it, so don't use it on a perimeter you share with another team ([undo there instead](#add-the-rules-to-a-perimeter-you-already-have)). A perimeter that Terraform manages keeps its dry run. One that you enforced with `gcloud ... dry-run enforce` has no separate dry run any more, so after this command nothing is logged either. Put the projects back into its dry run:
+This empties only the enforced configuration, and takes every project out of it, so don't use it on a perimeter you share with another team ([undo there instead](shared-perimeter.md#with-gcloud)). A perimeter that Terraform manages keeps its dry run. One that you enforced with `gcloud ... dry-run enforce` has no separate dry run any more, so after this command nothing is logged either. Put every project of the perimeter back into its dry run:
 
 ```bash
 gcloud access-context-manager perimeters dry-run update databricks --policy=POLICY_NUMBER \
-  --add-resources=projects/111111111111,projects/222222222222
+  --add-resources=projects/111111111111,projects/222222222222,projects/333333333333
 ```
 
 Either way, allow up to 30 minutes for it to apply.
@@ -225,7 +226,7 @@ The same steps without Terraform:
 5. [Read the dry-run log](#3-read-the-dry-run-log) and [fix what it shows](#4-fix-what-it-shows): edit the files, or change the flags and generate them again and add your own rules back. Check them again, and run the printed `dry-run update`. A rule missing from a file is removed by that update.
 6. Once the log is clean, run the printed `dry-run enforce`, then [verify](#6-verify). [Roll back](#roll-back) and [remove](#remove-it) have gcloud commands too.
 
-For a perimeter someone else owns, see [With gcloud](#with-gcloud) below instead.
+For a perimeter someone else owns, see [Existing perimeter](shared-perimeter.md#with-gcloud) instead.
 
 Generate the rule files:
 
@@ -241,7 +242,7 @@ python scripts/render_gcloud.py \
 
 Replace each example with the whole address of your storage credential's and your workspace's service account, copied from Databricks: the part after `@` depends on the region. The script warns about a value that looks like a placeholder, but writes it.
 
-It writes `out/ingress.yaml` and `out/egress.yaml`, and prints the commands to create the perimeter in dry run, update it and enforce it. Add `--help` for all options. [`gcloud/`](../gcloud) has a sample of the output.
+It writes `out/ingress.yaml` and `out/egress.yaml`, and prints the commands to create the perimeter in dry run, update it and enforce it. The commands are for bash; in PowerShell, end each continued line with a backtick instead of a backslash. Add `--help` for all options. [`gcloud/`](../gcloud) has a sample of the output.
 
 The script covers Databricks' crossings. Add your own people, pipelines and egress to the files by hand. For administrators coming from an access level named `office`, to the projects and APIs they manage:
 
@@ -277,6 +278,19 @@ Before you run any printed command:
 python scripts/check_rules.py out/ingress.yaml out/egress.yaml
 ```
 
+For the example above, once its placeholders are replaced, a clean run looks like this:
+
+```text
+      out/ingress.yaml: 5 Databricks project numbers and folder IDs, each in regions.json
+      out/ingress.yaml: not Databricks' numbers, check they're yours: projects/111111111111, projects/222222222222, projects/333333333333
+      out/egress.yaml: 4 Databricks project numbers and folder IDs, each in regions.json
+ok    out/ingress.yaml: gcloud reads 3 rules: databricks-control-plane, databricks-control-plane-data, databricks-serverless-folder
+ok    out/egress.yaml: gcloud reads 1 rule: databricks-managed-resources
+All checks passed.
+```
+
+Each `FAIL` line says what to fix; fix them and run it again. It exits 1 if any check failed.
+
 It reads each file with gcloud's own parser, as written and with every entry switched on. That runs offline, with no sign-in. It fails on fields the API doesn't define: gcloud refuses one at the top of a rule, but accepts one inside it, such as a misspelled `methodSelectors`. It also fails on a placeholder that `--annotate` writes or these docs use, such as `AUDIT_LOG_BUCKET_PROJECT_NUMBER` or `CREDENTIAL`, left in a line that isn't commented out; your own placeholders aren't checked. It lists project numbers that aren't Databricks', for you to confirm they're yours. `--live` also compares the project numbers and folder IDs with Databricks' page. It needs the Google Cloud SDK; `--no-gcloud` skips the parser.
 
 ### Annotated files
@@ -287,7 +301,12 @@ For files a security team reviews and applies later, add `--annotate`. Every Dat
 - the us-central1 projects for creating a workspace, a BigQuery entry for Lakehouse Federation if the perimeter restricts BigQuery and `--bigquery-federation` is off, an audit log delivery rule with a placeholder project, and a system tables egress rule, which `--system-tables-egress` writes switched on,
 - entries from the example rules on Databricks' [inbound Private Service Connect page](https://docs.databricks.com/gcp/en/security/network/front-end/front-end-private-connect#configure-vpc-service-controls-optional) that the [classic page's example](https://docs.databricks.com/gcp/en/security/network/classic/private-service-connect#configure-vpc-service-controls-optional) and the module don't have: `artifactregistry.googleapis.com/DockerRead` in the egress rule, and `container.googleapis.com` if the perimeter restricts it.
 
-If you can't export the perimeter, `--restricted-service` names the APIs it restricts today; repeat it for each. The printed create commands then restrict only those. If `storage.googleapis.com` isn't one of them, the script warns and leaves out the Cloud Storage rules, or with `--annotate` writes them to switch on later: the perimeter then doesn't protect the Cloud Storage buckets in its projects, such as the workspace bucket and Unity Catalog data stored there, and the Terraform module refuses that setting. `--label` sets the comment for one of your projects or accounts:
+Two more options:
+
+- `--restricted-service` names the APIs a perimeter restricts today, if you can't export it; repeat it for each. The printed create commands then restrict only those. If `storage.googleapis.com` isn't one of them, the script warns and leaves out the Cloud Storage rules, or with `--annotate` writes them to switch on later: the perimeter then doesn't protect the Cloud Storage buckets in its projects, such as the workspace bucket and Unity Catalog data stored there, and the Terraform module refuses that setting.
+- `--label` sets the comment for one of your projects or accounts. It needs `--annotate`.
+
+For example:
 
 ```bash
 python scripts/render_gcloud.py \
@@ -299,78 +318,13 @@ python scripts/render_gcloud.py \
   --annotate --label 111111111111="production workspace project"
 ```
 
-Lines that start with `# ` are entries to switch on: delete the `# ` after the indent on each of their lines. Lines that start with `## ` explain. With the comments taken out, the files hold the same rules as without `--annotate`. It works with `--merge-with` too, and leaves the owner's rules as exported. [`gcloud/`](../gcloud) has a sample.
+Lines that start with `# ` are entries to switch on: delete the `# ` after the indent on each of their lines. If the file has no active rule, it also holds a `[]` line: delete that too, as its note says, or gcloud can't read the file. Lines that start with `## ` explain. With the comments taken out, the files hold the same rules as without `--annotate`. It works with `--merge-with` too, and leaves the owner's rules as exported. [`gcloud/`](../gcloud) has a sample.
 
 [Check the files](#check-the-files) before they go anywhere.
 
 ## Add the rules to a perimeter you already have
 
-A project can be in only one regular perimeter. If yours are already in one, by name or [through a folder](plan.md#3-get-access), for example one your security team or a partner built, add Databricks' rules to that perimeter with its owner instead of creating a second one.
-
-There are two ways to do it: Terraform, with one resource per rule, or `gcloud`, with merged rule files.
-
-**If the owner manages the perimeter itself with Terraform**, agree the approach with them first. Their next apply removes rules that aren't in their configuration, unless their `google_access_context_manager_service_perimeter` ignores changes to the rule lists. Either they add the rules to their own configuration (the module's `ingress_policies` and `egress_policies` outputs, or the YAML files below), or they ignore those lists and you use the Terraform route.
-
-### With Terraform
-
-Set `existing_perimeter` to the perimeter's short name, and `access_policy_id` to its policy. The module then creates no perimeter. It adds each of its rules to the owner's perimeter as its own resource, and leaves the owner's rules, projects and protected services alone:
-
-```hcl
-access_policy_id   = "123456789"
-existing_perimeter = "shared_data"
-
-# The services that perimeter protects. Rules only name these.
-restricted_services = ["storage.googleapis.com", "bigquery.googleapis.com"]
-
-compute_project_numbers = ["111111111111"] # already members of that perimeter
-data_project_numbers    = ["333333333333"]
-```
-
-The perimeter needs its own dry run first. If `gcloud access-context-manager perimeters describe` doesn't show `useExplicitDryRunSpec: true`, the first apply fails with `has 'use_explicit_dry_run_spec' set to false but has 'spec' field populated`. Create one by adding a project that's already a member. Nothing enforced changes, but the perimeter then has a separate dry run, which an owner who manages it with Terraform has to keep in their configuration:
-
-```bash
-gcloud access-context-manager perimeters dry-run update PERIMETER_NAME \
-  --policy=POLICY_NUMBER --add-resources=projects/111111111111
-```
-
-The dry run then starts as a copy of the enforced configuration. `enforce = false` adds the rules to the dry run only. `enforce = true` adds the same rules to the enforced configuration too, and setting it back to `false` removes them from there again. `staged.remove_rules` takes a rule out of the dry run while it stays enforced. The owner manages projects and protected services, so `staged` can't add those, and `vpc_accessible_services` must stay unset.
-
-Use version 8.0 or later of the Google provider here. With 7.41, the oldest this module allows, editing a rule deletes it from the dry run and adds it again, so the dry run can log denials in between. Version 8.0 updates it in place.
-
-Apply from one place at a time. Some in-place rule updates rewrite the perimeter's whole rule list without an etag: in the provider's source, those of enforced egress rules up to at least version 8.12, and of enforced ingress rules before 8.3. A change that someone else makes to the same perimeter at that moment can then be lost. Run the applies for the access policy through one pipeline, and check the perimeter afterwards with `gcloud access-context-manager perimeters describe`.
-
-### With gcloud
-
-Export the perimeter and keep the file. Then give it to the renderer:
-
-```bash
-gcloud access-context-manager perimeters describe PERIMETER_NAME \
-  --policy=POLICY_NUMBER --format=json > perimeter.json
-
-python scripts/render_gcloud.py \
-  --region us-central1 \
-  --compute-project 111111111111 --data-project 333333333333 \
-  --serverless-folder all \
-  --serverless-identity serviceAccount:CREDENTIAL@uc-uscentral1.iam.gserviceaccount.com \
-  --merge-with perimeter.json
-```
-
-The files then hold the perimeter's own rules, in their order, followed by Databricks' rules. They must: `--set-ingress-policies` and `--set-egress-policies` replace the whole list, so a file with only Databricks' rules would delete the owner's. The renderer also:
-
-- starts from the perimeter's dry-run configuration if it has one, and from its enforced configuration if not,
-- replaces a rule with the same title as one of Databricks', so a second run updates its rules, and warns about older `databricks-` rules it didn't replace,
-- leaves out operations on APIs the perimeter doesn't protect, as the module does,
-- warns about projects the rules name that aren't listed in the perimeter's resources, and says how to check them if the perimeter holds folders,
-- prints a `dry-run update` with the etag from your export, so that the update fails if anything changed in between. The etag belongs to the whole access policy, so a change to any perimeter in it counts. Export again and rerun,
-- writes `before-ingress.yaml` and `before-egress.yaml`, the enforced rules from your export, and prints the command that puts them back, together with the enforced projects, restricted services and access levels.
-
-Add `--annotate` for [annotated files](#annotated-files). The owner's rules stay as exported, and Databricks' operations on APIs the perimeter doesn't protect are written as entries to switch on later instead of being left out.
-
-**Replacing older rules.** Look for rules that already admit Databricks another way, such as a regional serverless project number from an older guide. Prove that the new rules work without them in an [enforced test perimeter](serverless.md#test-serverless-rules-enforced) first. The dry run may not be enough: in a December 2026 test, a dry run with neither rule logged none of the serverless requests that its enforced side let in. Then remove the old rules from the files, update the dry run, and enforce.
-
-**Enforcing.** `dry-run enforce` copies the whole dry-run configuration, including anything else that's staged there. Once a separate dry run exists, the owner's later changes to the enforced configuration don't reach it, and enforcing would undo them: `gcloud access-context-manager perimeters dry-run describe` shows them as removals. Agree the timing with the owner, and read that output first.
-
-**Undoing.** Don't use the `--clear-resources` [rollback](#roll-back) on a shared perimeter: it takes the owner's projects out too. Put back the enforced configuration from your export with the `perimeters update` command the renderer prints: the rules in `before-ingress.yaml` and `before-egress.yaml`, and the enforced projects, restricted services and access levels, which `dry-run enforce` copies from the dry run too. It also undoes anything changed in them after the export. It doesn't put back VPC accessible services: the renderer says when the dry run's differ from the enforced ones, and `perimeters update --set-vpc-accessible-services` puts them back. The help for `--set-resources` describes projects; if the perimeter also holds folders or networks, the renderer says so, and if gcloud refuses them, put the projects back with `--add-resources` and `--remove-resources` instead.
+A project can be in only one regular perimeter. If yours are already in one, add Databricks' rules to that perimeter with its owner instead of creating a second one: see [Existing perimeter](shared-perimeter.md), with Terraform or with gcloud.
 
 ## Remove it
 
@@ -390,4 +344,4 @@ With gcloud, delete a perimeter you created:
 gcloud access-context-manager perimeters delete databricks --policy=POLICY_NUMBER
 ```
 
-In a perimeter someone else owns, don't delete it. If you enforced Databricks' rules, [put back the enforced configuration](#with-gcloud) from your export. Either way, remove Databricks' rules from its dry run with the owner.
+In a perimeter someone else owns, don't delete it. If you enforced Databricks' rules, [put back the enforced configuration](shared-perimeter.md#with-gcloud) from your export. Either way, remove Databricks' rules from its dry run with the owner.

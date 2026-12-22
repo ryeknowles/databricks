@@ -3,14 +3,27 @@
 
 locals {
   catalog = jsondecode(file("${path.module}/regions.json"))
-  regions = [for r in var.regions : local.catalog.regions[r]]
+
+  # The APIs that Databricks' example ingress rule allows, unless restricted_services says otherwise.
+  default_restricted_services = [
+    "bigquery.googleapis.com",
+    "cloudkms.googleapis.com",
+    "cloudresourcemanager.googleapis.com",
+    "compute.googleapis.com",
+    "iam.googleapis.com",
+    "logging.googleapis.com",
+    "serviceusage.googleapis.com",
+    "storage.googleapis.com",
+  ]
+  restricted_services = var.restricted_services == null ? local.default_restricted_services : var.restricted_services
+  regions             = [for r in var.regions : local.catalog.regions[r]]
 
   control_plane_projects = distinct(flatten([for r in local.regions : r.control_plane_projects]))
   unity_catalog_projects = distinct(flatten([for r in local.regions : r.unity_catalog_projects]))
   asset_projects         = distinct(flatten([for r in local.regions : r.asset_projects]))
   audit_log_projects     = distinct(flatten([for r in local.regions : r.audit_log_projects]))
   system_tables_projects = distinct(flatten([for r in local.regions : r.system_tables_projects]))
-  creation_projects      = var.classic_compute.workspace_creation ? local.catalog.regions["us-central1"].control_plane_projects : []
+  creation_projects      = var.classic_compute.workspace_creation ? local.catalog.regions[local.catalog.workspace_creation_region].control_plane_projects : []
 
   serverless_folders = var.serverless == null ? [] : (
     var.serverless.folder_scope == "all" ? [local.catalog.all_regions_serverless_folder] :
@@ -56,14 +69,16 @@ locals {
     enforced = {
       compute  = var.compute_project_numbers
       data     = var.data_project_numbers
-      services = var.restricted_services
+      services = local.restricted_services
       remove   = []
+      vpc      = var.vpc_accessible_services
     }
     dry_run = {
       compute  = concat(var.compute_project_numbers, var.staged.compute_project_numbers)
       data     = concat(var.data_project_numbers, var.staged.data_project_numbers)
-      services = distinct(concat(var.restricted_services, var.staged.restricted_services))
+      services = distinct(concat(local.restricted_services, var.staged.restricted_services))
       remove   = var.staged.remove_rules
+      vpc      = var.staged.vpc_accessible_services != null ? var.staged.vpc_accessible_services : var.vpc_accessible_services
     }
   }
 
@@ -100,7 +115,7 @@ locals {
         services      = { for s in local.data_services : s => ["*"] if contains(c.services, s) }
       }
       "databricks-audit-log-delivery" = {
-        identities    = ["serviceAccount:log-delivery@databricks-prod-master.iam.gserviceaccount.com"]
+        identities    = [local.catalog.audit_log_delivery_identity]
         identity_type = null
         sources       = [for n in local.audit_log_projects : { kind = "resource", name = "projects/${n}" }]
         projects      = var.audit_log_delivery == null ? [] : var.audit_log_delivery.project_numbers

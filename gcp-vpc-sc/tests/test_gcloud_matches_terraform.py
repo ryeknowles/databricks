@@ -67,11 +67,15 @@ def normalized(rules):
     return sorted(rules, key=lambda r: r["title"])
 
 
-@unittest.skipUnless(shutil.which("terraform"), "terraform isn't installed")
 class GcloudMatchesTerraform(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         """One plan with every case in it, so the provider starts once."""
+        if not shutil.which("terraform"):
+            # check.sh sets VPC_SC_STRICT_TESTS under GitHub Actions, where a skip would hide the check.
+            if os.environ.get("VPC_SC_STRICT_TESTS") == "1":
+                raise AssertionError("terraform isn't installed, and VPC_SC_STRICT_TESTS=1 doesn't allow skipping")
+            raise unittest.SkipTest("terraform isn't installed")
         modules = {}
         for name, (variables, _) in CASES.items():
             modules[name] = {"source": (ROOT / "modules" / "databricks-vpc-sc").as_posix(), "access_policy_id": "1", "name": name, **variables}

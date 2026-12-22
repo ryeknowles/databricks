@@ -66,6 +66,10 @@ def summarize(entries, *flags, encoding="utf-8"):
     )
 
 
+def summarize_raw(body, *flags):
+    return subprocess.run([sys.executable, str(ROOT / "scripts" / "summarize_violations.py"), *flags], input=body, capture_output=True)
+
+
 class SummarizeViolations(unittest.TestCase):
     CASES = [
         (denial("ingress", "db-uc-credential-x@uc-uscentral1.iam.gserviceaccount.com", "projects/900000000001"), "probably serverless compute"),
@@ -81,6 +85,24 @@ class SummarizeViolations(unittest.TestCase):
         for entry, expected in self.CASES:
             with self.subTest(expected):
                 self.assertIn(expected, summarize([entry]).stdout.decode())
+
+    def test_advice_names_the_gcloud_route_too(self):
+        out = summarize([denial("ingress", "log-delivery@databricks-prod-master.iam.gserviceaccount.com", "projects/68422481410")]).stdout.decode()
+        self.assertIn("--audit-log-project", out)
+
+    def test_values_from_the_log_are_printed_safely(self):
+        out = summarize([denial("ingress", "ana\x1b[2J@example.com")]).stdout.decode()
+        self.assertNotIn("\x1b", out)
+        self.assertIn("ana\\x1b[2J@example.com", out)
+
+    def test_input_that_isnt_an_export(self):
+        for body in (b"not json", b'{"a": 1}', b"[1]"):
+            result = summarize_raw(body)
+            self.assertEqual(result.returncode, 2, body)
+            self.assertNotIn(b"Traceback", result.stderr, body)
+        missing = subprocess.run([sys.executable, str(ROOT / "scripts" / "summarize_violations.py"), "no-such-file.json"], capture_output=True)
+        self.assertEqual(missing.returncode, 2)
+        self.assertIn(b"Can't read", missing.stderr)
 
     def test_groups_and_orders_by_count(self):
         entries = [self.CASES[0][0]] * 3 + [self.CASES[3][0]]
@@ -290,6 +312,30 @@ class MergeWithExistingPerimeter(unittest.TestCase):
         self.assertIn("rerun with --merge-with", out)
         self.assertNotIn("--restricted-service storage.googleapis.com added", out)
 
+    def test_a_broken_export_is_explained(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for body, message in (("[1, 2]", "isn't a perimeter"), ('{"name": null}', "isn't a perimeter"),
+                                  ("not json", "isn't JSON"), ('{"name": "accessPolicies/1/servicePerimeters/x;y"}', "isn't a perimeter")):
+                Path(folder, "perimeter.json").write_text(body, encoding="utf-8")
+                result = subprocess.run([sys.executable, str(ROOT / "scripts" / "render_gcloud.py"), *self.FLAGS.split(),
+                                         "--merge-with", f"{folder}/perimeter.json", "--out", folder], capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0, body)
+                self.assertIn(message, result.stderr, body)
+                self.assertNotIn("Traceback", result.stderr, body)
+
+    def test_an_untitled_owner_rule_gets_no_databricks_comments(self):
+        untitled = {"ingressFrom": {"identityType": "ANY_IDENTITY", "sources": [{"resource": "projects/1"}]},
+                    "ingressTo": {"resources": ["projects/3"], "operations": [{"serviceName": "storage.googleapis.com", "methodSelectors": [{"method": "*"}]}]}}
+        perimeter = self.perimeter(extra=[untitled])
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "perimeter.json").write_text(json.dumps(perimeter), encoding="utf-8")
+            subprocess.run([sys.executable, str(ROOT / "scripts" / "render_gcloud.py"), *self.FLAGS.split(), "--annotate",
+                            "--merge-with", f"{folder}/perimeter.json", "--out", folder], capture_output=True, text=True, check=True)
+            text = Path(folder, "ingress.yaml").read_text(encoding="utf-8")
+        block = text[text.index("- ingressFrom:"):]
+        block = block[:block.index("\n- ", 1)] if "\n- " in block[1:] else block
+        self.assertNotIn("  # ", block, "the owner's untitled rule should stay as exported")
+
     def test_merged_yaml_reads_back_unchanged(self):
         needs(yaml, "PyYAML isn't installed")
         perimeter = self.perimeter(extra=[{"title": "flags", "ingressFrom": {"identityType": "ANY_IDENTITY", "sources": []}, "ingressTo": {"resources": ["*"], "operations": [{"serviceName": "*"}], "x": {}}}])
@@ -314,6 +360,25 @@ class RegionData(unittest.TestCase):
   * Audit log delivery project #: `40`
   * SCC relay: `projects/example/regions/us-test1/serviceAttachments/relay`
 """
+
+    def test_exit_codes_tell_a_change_from_a_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            broken = Path(folder, "page.md")
+            broken.write_text(self.PAGE.replace('id="psc"', 'id="x"'), encoding="utf-8")
+            result = subprocess.run([sys.executable, str(ROOT / "scripts" / "update_regions.py"), "--check", "--from-file", str(broken)],
+                                    capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("Couldn't read", result.stderr)
+        with mock.patch.object(update_regions.urllib.request, "urlopen", side_effect=OSError("no network")), \
+             mock.patch.object(update_regions.time, "sleep"), mock.patch.object(sys, "argv", ["update_regions.py", "--check"]), \
+             contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(update_regions.main(), 3)
+
+    def test_refuses_a_folder_listed_twice_and_odd_digits(self):
+        with self.assertRaisesRegex(ValueError, "listed twice"):
+            update_regions.parse(self.PAGE.replace("| `us-test1`  | `2` |", "| `us-test1`  | `2` |\n| `us-test1`  | `3` |"))
+        with self.assertRaisesRegex(ValueError, "no value for asset_projects"):
+            update_regions.parse(self.PAGE.replace("`20`", "`\u0662\u0660`"))
 
     def test_parses_the_page(self):
         data = update_regions.parse(self.PAGE)
@@ -523,6 +588,21 @@ class RenderWarnings(unittest.TestCase):
                                     capture_output=True, text=True)
             egress = Path(folder, "egress.yaml").read_text(encoding="utf-8") if result.returncode == 0 else ""
         return result, egress
+
+    def test_rejects_a_bad_perimeter_name_and_odd_digits(self):
+        for flags, message in (("--name x;touch", "isn't a perimeter name"), ("--name 1abc", "isn't a perimeter name"),
+                               ("--compute-project \u00b2\u00b3", "is not a project number")):
+            result, _ = self.run_render(f"--region us-central1 --data-project 3 {flags}")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+
+    def test_bash_note_and_no_enforce_without_storage(self):
+        result, _ = self.run_render("--region us-east4 --compute-project 1 --restricted-service pubsub.googleapis.com")
+        self.assertIn("In PowerShell, end each continued line with a backtick", result.stdout)
+        self.assertIn("Don't enforce it yet", result.stdout)
+        self.assertNotIn("dry-run enforce", result.stdout)
+        plain, _ = self.run_render("--region us-east4 --compute-project 1")
+        self.assertIn("dry-run enforce databricks", plain.stdout)
 
     def test_placeholders_and_the_check_step(self):
         result, _ = self.run_render("--region us-central1 --compute-project 1 --serverless-folder all "

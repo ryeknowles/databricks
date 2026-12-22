@@ -73,7 +73,7 @@ resource "databricks_mws_ncc_private_endpoint_rule" "google_apis" {
 }
 
 output "psc_endpoint_uri" {
-  description = "Add this to serverless.psc_endpoints in the perimeter configuration."
+  description = "Add this to serverless.psc_endpoints in the perimeter configuration. If it's empty after the first apply, apply again once connection_state is ESTABLISHED."
   value       = one(databricks_mws_ncc_private_endpoint_rule.google_apis.gcp_endpoint[*].psc_endpoint_uri)
 }
 

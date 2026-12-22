@@ -4,6 +4,9 @@
     python scripts/update_regions.py            rewrite the data file and table
     python scripts/update_regions.py --check    exit 1 if Databricks' page changed
 
+Exit codes: 0 up to date or written, 1 the page changed (with --check), 2 the page's
+layout changed so it can't be read, 3 the page couldn't be fetched.
+
 Databricks publishes these numbers on one page and can change them. The module,
 the gcloud renderer and the reference table all read what this script writes.
 """
@@ -12,6 +15,8 @@ import argparse
 import json
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -30,6 +35,14 @@ FIELDS = {
 # On the page, but not callers or targets of a perimeter rule.
 IGNORED = {"General Access", "Performance-intensive services", "SCC relay", "System tables Google Service Account"}
 REQUIRED = [f for f in FIELDS.values() if f != "system_tables_projects"] + ["serverless_folder"]
+# Not on that page. Databricks documents these elsewhere; they're kept with the page's
+# numbers so that the module and the renderer read one copy.
+FIXED = {
+    # The control plane whose projects Databricks' example rule admits for creating workspaces.
+    "workspace_creation_region": "us-central1",
+    # https://docs.databricks.com/gcp/en/admin/account-settings/audit-log-delivery
+    "audit_log_delivery_identity": "serviceAccount:log-delivery@databricks-prod-master.iam.gserviceaccount.com",
+}
 
 
 def section(text, anchor):
@@ -41,7 +54,10 @@ def section(text, anchor):
 
 
 def parse(text):
-    folders = dict(re.findall(r"^\| *`?([A-Za-z0-9 -]+?)`? *\| *`(\d+)` *\|", section(text, "gcp-serverless-folder-ids"), re.M))
+    pairs = re.findall(r"^\| *`?([A-Za-z0-9 -]+?)`? *\| *`([0-9]+)` *\|", section(text, "gcp-serverless-folder-ids"), re.M)
+    folders = dict(pairs)
+    if len(folders) != len(pairs):
+        raise ValueError("a serverless folder is listed twice; check the page")
     if "All regions" not in folders:
         raise ValueError("the 'All regions' serverless folder is missing")
 
@@ -52,7 +68,7 @@ def parse(text):
         elif current is not None and (match := re.match(r"^ +\* ([^:]+):(.*)", line)):
             label = match.group(1).strip()
             if field := FIELDS.get(label):
-                current[field] = re.findall(r"`(\d+)`", match.group(2))
+                current[field] = re.findall(r"`([0-9]+)`", match.group(2))
             elif label not in IGNORED:
                 raise ValueError(f"the page has a new entry, '{label}'. Decide whether the rules need it, then add it to FIELDS or IGNORED")
 
@@ -67,6 +83,7 @@ def parse(text):
     return {
         "source": PAGE,
         "all_regions_serverless_folder": all_regions_folder,
+        **FIXED,
         "regions": dict(sorted(regions.items())),
     }
 
@@ -108,19 +125,38 @@ def to_table(data):
     ])
 
 
+def fetch(url, attempts=2):
+    """The page's text. One retry, so a single failed request doesn't look like a change."""
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as response:
+                return response.read(2_000_000).decode("utf-8")
+        except (OSError, urllib.error.URLError):
+            if attempt == attempts - 1:
+                raise
+            time.sleep(5)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="compare only; exit 1 on a difference")
     parser.add_argument("--from-file", help="read the page's Markdown from a file instead of the web")
     args = parser.parse_args()
 
-    if args.from_file:
-        text = Path(args.from_file).read_text(encoding="utf-8")
-    else:
-        with urllib.request.urlopen(PAGE + ".md", timeout=30) as response:
-            text = response.read().decode("utf-8")
+    try:
+        text = Path(args.from_file).read_text(encoding="utf-8") if args.from_file else fetch(PAGE + ".md")
+    except UnicodeDecodeError as error:
+        print(f"Couldn't read {args.from_file or PAGE}: it isn't UTF-8 ({error})", file=sys.stderr)
+        return 2
+    except (OSError, urllib.error.URLError) as error:
+        print(f"Couldn't fetch {args.from_file or PAGE}: {error}", file=sys.stderr)
+        return 3
 
-    data = parse(text)
+    try:
+        data = parse(text)
+    except ValueError as error:
+        print(f"Couldn't read {PAGE}: {error}", file=sys.stderr)
+        return 2
     outputs = {DATA: to_json(data), TABLE: to_table(data)}
     changed = [p for p, body in outputs.items() if not p.exists() or p.read_text(encoding="utf-8") != body]
     if not changed:

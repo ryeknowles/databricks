@@ -10,11 +10,11 @@ Request is prohibited by organization's policy. vpcServiceControlsUniqueIdentifi
 
 Some tools put their own words first. `gcloud storage` puts `does not have permission to access` before the perimeter's message. If you don't see `vpcServiceControlsUniqueIdentifier`, it's IAM or the network, not the perimeter. In Databricks the message can be inside a longer stack trace, so search the driver log or query error for it.
 
-**Service needs restoring now?** [Roll back](deploy.md#roll-back), then investigate. The denials stay in the log.
+**Service needs restoring now?** [Roll back](deploy.md#roll-back), then investigate. The denials stay in the log. Rolling back takes the protection away from every caller, including one you may be investigating: if you suspect a stolen credential, disable it first, keep the rollback as short as you can, and note it in the incident record.
 
 ## Find the entry
 
-With the ID from the message:
+With the ID from the message, from the `gcp-vpc-sc` folder:
 
 ```bash
 gcloud logging read 'protoPayload.metadata.vpcServiceControlsUniqueId="AbCdEf..."' \
@@ -73,5 +73,5 @@ In each violation, `source` is usually the caller's project or network, and `tar
 - If you protect `logging.googleapis.com`, reading logs from outside is refused too, and adds its own denial to the log.
 - Cloud Storage entries [don't always have the right method name](https://cloud.google.com/vpc-service-controls/docs/supported-products#table_storage). Filter on the service instead.
 - In one live test, a refused request from a cluster to a project in **another organization** left no entry in our logs. In a later test, a cluster's refused listing of a public bucket in another organization was logged. Don't count on the log to show every blocked exfiltration attempt.
-- In a December 2026 test, the dry run didn't log requests from serverless SQL warehouses at all. See [Test serverless rules enforced](serverless.md#test-serverless-rules-enforced).
+- The dry run may not log serverless requests at all. See [Test serverless rules enforced](serverless.md#test-serverless-rules-enforced).
 - Requests to APIs that don't support VPC Service Controls are refused at the restricted VIP with a `403` and [no log entry](https://cloud.google.com/vpc-service-controls/docs/vpc-accessible-services).

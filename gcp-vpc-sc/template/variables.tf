@@ -64,18 +64,9 @@ variable "excluded_project_numbers" {
 }
 
 variable "restricted_services" {
-  description = "Google APIs the perimeter protects."
+  description = "Google APIs the perimeter protects. Null means the module's default, the APIs in Databricks' example ingress rule. With existing_perimeter, set it to what that perimeter protects."
   type        = list(string)
-  default = [
-    "bigquery.googleapis.com",
-    "cloudkms.googleapis.com",
-    "cloudresourcemanager.googleapis.com",
-    "compute.googleapis.com",
-    "iam.googleapis.com",
-    "logging.googleapis.com",
-    "serviceusage.googleapis.com",
-    "storage.googleapis.com",
-  ]
+  default     = null
 }
 
 variable "vpc_accessible_services" {
@@ -164,6 +155,7 @@ variable "staged" {
     data_project_numbers    = optional(list(string), [])
     restricted_services     = optional(list(string), [])
     remove_rules            = optional(list(string), [])
+    vpc_accessible_services = optional(list(string))
   })
   default = {}
 }
@@ -172,4 +164,10 @@ variable "alert_emails" {
   description = "Addresses to email when an enforced perimeter refuses a request, and when someone changes a perimeter or access level. Null skips the log bucket and the alerts."
   type        = list(string)
   default     = null
+}
+
+variable "alert_ignored_principals" {
+  description = "Email addresses whose perimeter changes don't send an alert, such as your pipeline's service account. Their changes still go to the log bucket."
+  type        = list(string)
+  default     = []
 }
