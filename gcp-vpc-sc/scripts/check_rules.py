@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""Check rule files before they go to a perimeter. Changes nothing in Google Cloud.
+
+    python scripts/check_rules.py out/ingress.yaml out/egress.yaml
+    python scripts/check_rules.py out/*.yaml --live
+
+For each file:
+
+1. gcloud's own parser reads it, as --set-ingress-policies or --set-egress-policies
+   would, and every field must be one the Access Context Manager API defines. gcloud
+   refuses an unknown field at the top of a rule but accepts one inside it, such as a
+   misspelled methodSelectors, so this script looks for those too.
+2. The same, with every entry that render_gcloud.py --annotate wrote commented out
+   switched on, so that switching entries on later gives a file gcloud reads. A file
+   with no active rule needs its [] line deleted too, as its note says.
+3. Its project numbers and folder IDs are compared with regions.json, Databricks'
+   published numbers. Any that aren't there are listed for you to check: they should
+   be yours.
+4. No placeholder that --annotate writes or the docs use, such as
+   AUDIT_LOG_BUCKET_PROJECT_NUMBER or CREDENTIAL, is left in a line that isn't commented
+   out. Your own placeholders aren't checked.
+
+--live also compares regions.json with Databricks' page, as update_regions.py --check does.
+
+Needs the Google Cloud SDK (gcloud). It runs gcloud's parser offline, with gcloud's own
+Python, so no sign-in is needed. --no-gcloud skips steps 1 and 2.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import render_gcloud  # noqa: E402
+
+# Runs inside gcloud's Python. Parses each file with the functions gcloud uses for
+# --set-ingress-policies and --set-egress-policies, then walks every message for
+# fields the API doesn't define.
+PARSER = r"""
+import json, sys
+from apitools.base.protorpclite import messages
+from googlecloudsdk.command_lib.accesscontextmanager import perimeters
+
+def unknown(message, path):
+    found = [f"{path}.{name}" for name in message.all_unrecognized_fields()]
+    for field in message.all_fields():
+        value = getattr(message, field.name)
+        if isinstance(field, messages.MessageField) and value is not None:
+            for i, item in enumerate(value if field.repeated else [value]):
+                found += unknown(item, f"{path}.{field.name}" + (f"[{i}]" if field.repeated else ""))
+    return found
+
+results = []
+for direction, path in json.loads(sys.argv[1]):
+    parse = (perimeters.ParseEgressPolicies if direction == "egress" else perimeters.ParseIngressPolicies)("v1")
+    try:
+        policies = parse(path)
+        results.append({"titles": [p.title for p in policies], "unknown": [u for p in policies for u in unknown(p, p.title or "policy")]})
+    except Exception as error:
+        results.append({"error": f"{type(error).__name__}: {error}".splitlines()[0]})
+print(json.dumps(results))
+"""
+
+
+# Written by --annotate, or used in this folder's docs.
+PLACEHOLDERS = {"AUDIT_LOG_BUCKET_PROJECT_NUMBER", "BIGQUERY_CONNECTION_ACCOUNT", "PROJECT_ID", "POLICY_NUMBER", "CREDENTIAL", "WORKSPACE_ID"}
+
+
+def gcloud_python():
+    """(python, environment) that can import gcloud's modules, or None."""
+    gcloud = shutil.which("gcloud")
+    if not gcloud:
+        return None
+    info = subprocess.run([gcloud, "info", "--format=json"], capture_output=True, text=True)
+    if info.returncode:
+        return None
+    data = json.loads(info.stdout)
+    root, python = data.get("installation", {}).get("sdk_root"), data.get("basic", {}).get("python_location")
+    if not root or not python:
+        return None
+    lib = Path(root) / "lib"
+    return python, {"PYTHONPATH": os.pathsep.join([str(lib), str(lib / "third_party")]), "CLOUDSDK_CORE_DISABLE_PROMPTS": "1"}
+
+
+def parse_with_gcloud(runtime, items):
+    """items: [(direction, path)]. Returns one result per item."""
+    python, env = runtime
+    result = subprocess.run([python, "-c", PARSER, json.dumps(items)], capture_output=True, text=True, env={**os.environ, **env})
+    if result.returncode:
+        raise RuntimeError("couldn't run gcloud's parser: " + (result.stderr.strip().splitlines() or ["no output"])[-1])
+    return json.loads(result.stdout)
+
+
+def parser_available():
+    """True if gcloud is installed and its parser for rule files loads (for tests)."""
+    runtime = gcloud_python()
+    if not runtime:
+        return False
+    try:
+        return parse_with_gcloud(runtime, []) == []
+    except (RuntimeError, ValueError):
+        return False
+
+
+def direction(text):
+    """ingress, egress, or None for a file with no rules. Raises ValueError if it can't tell."""
+    found = {d for d in ("ingress", "egress") if re.search(rf"^\s*(# )?\s*-?\s*{d}(From|To):", text, re.M)}
+    if len(found) > 1:
+        raise ValueError("has both ingress and egress rules; keep them in separate files")
+    if found:
+        return found.pop()
+    content = [line for line in text.splitlines() if line.strip() and not re.match(r"^\s*#", line)]
+    if content and [line.strip() for line in content] != ["[]"]:
+        raise ValueError("has no ingressFrom, ingressTo, egressFrom or egressTo, so it isn't a list of ingress or egress rules")
+    return None
+
+
+def known_numbers():
+    projects = set(render_gcloud.INDEX)
+    folders = {render_gcloud.CATALOG["all_regions_serverless_folder"], *(r["serverless_folder"] for r in render_gcloud.CATALOG["regions"].values())}
+    return projects, folders
+
+
+def check_numbers(text):
+    """Databricks numbers by kind, and the numbers that aren't Databricks'."""
+    projects, folders = known_numbers()
+    theirs, other = [], []
+    for kind, number in re.findall(r'"(projects|folders)/(\d+)"', text):
+        (theirs if number in (projects if kind == "projects" else folders) else other).append(f"{kind}/{number}")
+    return sorted(set(theirs)), sorted(set(other))
+
+
+def check_live():
+    import urllib.request
+    import update_regions
+    with urllib.request.urlopen(update_regions.PAGE + ".md", timeout=30) as response:
+        data = update_regions.parse(response.read().decode("utf-8"))
+    return update_regions.to_json(data) == update_regions.DATA.read_text(encoding="utf-8")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("files", nargs="+", type=Path, help="rule files written by render_gcloud.py, or your own")
+    parser.add_argument("--no-gcloud", action="store_true", help="skip gcloud's parser")
+    parser.add_argument("--live", action="store_true", help="also compare regions.json with Databricks' page")
+    args = parser.parse_args(argv)
+
+    failed = False
+    runtime = None
+    if not args.no_gcloud:
+        runtime = gcloud_python()
+        if not runtime:
+            print("FAIL  gcloud isn't installed or didn't answer `gcloud info`. Install the Google Cloud SDK, or add --no-gcloud.")
+            return 1
+
+    with tempfile.TemporaryDirectory() as folder:
+        jobs, labels = [], []
+        for path in args.files:
+            text = path.read_text(encoding="utf-8-sig")
+            try:
+                kind = direction(text)
+            except ValueError as error:
+                print(f"FAIL  {path}: {error}")
+                failed = True
+                continue
+            switched = render_gcloud.uncomment(text)
+            ours, other = check_numbers(switched)
+            print(f"      {path}: {len(ours)} Databricks project numbers and folder IDs, each in regions.json")
+            if other:
+                print(f"      {path}: not Databricks' numbers, check they're yours: {', '.join(other)}")
+            live = "\n".join(line for line in text.splitlines() if not re.match(r"^\s*#", line))
+            if left := sorted(set(re.findall(r"[A-Z][A-Z_]{5,}[A-Z]", live)) & PLACEHOLDERS):
+                print(f"FAIL  {path}: replace the placeholder {', '.join(left)} before applying it")
+                failed = True
+            if kind is None:
+                print(f"      {path}: no rules; apply it with --clear-...-policies, since gcloud refuses an empty file")
+                continue
+            if runtime is None:
+                continue
+            on = Path(folder) / f"{len(jobs)}-{path.name}"
+            on.write_text(switched, encoding="utf-8", newline="\n")
+            stripped = re.sub(r"^\s*#.*$\n?", "", text, flags=re.M).strip()
+            if stripped and stripped != "[]":
+                jobs.append((kind, str(path))); labels.append(f"{path}")
+            if switched != text:
+                jobs.append((kind, str(on))); labels.append(f"{path} with every entry switched on")
+        if jobs:
+            try:
+                results = parse_with_gcloud(runtime, jobs)
+            except RuntimeError as error:
+                print(f"FAIL  {error}. Add --no-gcloud to skip this check.")
+                return 1
+            for label, result in zip(labels, results):
+                if "error" in result:
+                    print(f"FAIL  {label}: gcloud refuses it: {result['error']}")
+                    failed = True
+                elif result["unknown"]:
+                    print(f"FAIL  {label}: fields the API doesn't know: {', '.join(result['unknown'])}")
+                    failed = True
+                else:
+                    count = len(result["titles"])
+                    print(f"ok    {label}: gcloud reads {count} rule{'' if count == 1 else 's'}: {', '.join(t or '(no title)' for t in result['titles'])}")
+
+    if args.live:
+        try:
+            current = check_live()
+        except (OSError, ValueError) as error:
+            print(f"FAIL  couldn't compare regions.json with Databricks' page: {error}")
+            failed = True
+        else:
+            if current:
+                print(f"ok    regions.json matches {render_gcloud.CATALOG['source']}")
+            else:
+                print("FAIL  regions.json differs from Databricks' page. Run python scripts/update_regions.py, then write the files again.")
+                failed = True
+    print("Some checks failed." if failed else "All checks passed.")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

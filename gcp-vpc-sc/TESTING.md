@@ -61,6 +61,9 @@ On 2026-12-18, the template and module were applied to a test organization. The 
 | Regional serverless folders in regions other than us-central1 and us-east4 | Databricks' [folder table](https://docs.databricks.com/gcp/en/resources/ip-domain-region) |
 | Premium Assured Workloads data boundaries, such as IL4 or FedRAMP High | Google's documentation |
 | VPC accessible services with Databricks | Google's documentation |
+| `container.googleapis.com` and `artifactregistry.googleapis.com/DockerRead`, which `--annotate` writes to switch on later | The example rules on Databricks' [inbound Private Service Connect page](https://docs.databricks.com/gcp/en/security/network/front-end/front-end-private-connect#configure-vpc-service-controls-optional). gcloud's parser reads them; neither was applied to a perimeter |
+| The system tables egress rule that `--annotate` writes to switch on later | Databricks' [project numbers](https://docs.databricks.com/gcp/en/resources/ip-domain-region). In the live test above, classic compute needed no rule for system tables |
+| The BigQuery entries that `--annotate` writes to switch on later, including naming the connection's service account in the serverless rule | Databricks' [BigQuery federation page](https://docs.databricks.com/gcp/en/query-federation/bigquery#required-endpoints-and-connectivity-checks): the connector gets its tokens from the compute plane. The page also lists `bigquerystorage.googleapis.com`, which no rule here names |
 
 If you test one of these, please open an issue with what you saw. Remove project numbers, emails and workspace IDs first.
 
@@ -74,6 +77,9 @@ If you test one of these, please open an issue with what you saw. Remove project
 - The template plans with the example values and with each use-case file.
 - The `gcloud` renderer and the Terraform module produce the same rules.
 - Merged into an existing perimeter, the renderer keeps the owner's rules and replaces only its own.
+- Annotated files hold the same rules as plain ones once the comments are out, every Databricks number in them has a comment, and switching every entry on gives the full set of rules.
+- If the Google Cloud SDK is installed, gcloud's own parser reads the annotated files for four kinds of setup, as written and with every entry switched on, with no fields the API doesn't define. Without the SDK this check is skipped.
+- The files in `gcloud/` match what the renderer writes for the commands in its README.
 - The denial summary names the right cause for each kind of denial, keeps perimeters apart, and rejects an empty export.
 - Links between the documents work.
 

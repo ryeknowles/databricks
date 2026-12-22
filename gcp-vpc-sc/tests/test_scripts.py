@@ -3,6 +3,8 @@
 import contextlib
 import io
 import json
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -11,6 +13,7 @@ from pathlib import Path, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+import check_rules  # noqa: E402
 import render_gcloud  # noqa: E402
 import summarize_violations  # noqa: E402
 import update_regions  # noqa: E402
@@ -292,6 +295,223 @@ class RegionData(unittest.TestCase):
     def test_committed_files_agree(self):
         data = json.loads(update_regions.DATA.read_text(encoding="utf-8"))
         self.assertEqual(update_regions.TABLE.read_text(encoding="utf-8"), update_regions.to_table(data))
+
+
+def without_comments(text):
+    """The YAML a reader of an annotated file applies: no blank lines, notes, commented entries or inline comments."""
+    lines = [line for line in text.splitlines() if line.strip() and not re.match(r"^\s*#", line)]
+    return "\n".join(re.sub(r'  # [^"]*$', "", line) for line in lines)
+
+
+class AnnotatedRules(unittest.TestCase):
+    CREDENTIAL = "serviceAccount:db-uc-credential-x@uc-asias1.iam.gserviceaccount.com"
+    WORKSPACE = "serviceAccount:db-1234567890123456@prod-gcp-asia-south1.iam.gserviceaccount.com"
+    CASES = {
+        "existing_perimeter": (f"--region asia-south1 --compute-project 111 --compute-project 222 --serverless-folder all "
+                               f"--serverless-identity {CREDENTIAL} --serverless-identity {WORKSPACE} --restricted-service storage.googleapis.com "
+                               "--restricted-service bigquery.googleapis.com --restricted-service container.googleapis.com"),
+        "new_perimeter": ("--region us-central1 --region europe-west3 --compute-project 111 --data-project 333 --serverless-folder regional "
+                          "--serverless-identity user:a@example.com --serverless-psc-endpoint projects/p/global/forwardingRules/r "
+                          "--audit-log-project 333 --workspace-creation --bigquery-federation"),
+        "serverless_only": "--region us-west4 --compute-project 111 --no-classic --serverless-folder all --any-serverless-identity",
+        "nothing_restricted": "--region us-east4 --compute-project 111 --restricted-service pubsub.googleapis.com",
+    }
+
+    def render(self, flags):
+        args = render_gcloud.parse_args((flags + " --annotate").split())
+        restricted = set(args.restricted_service) or set(render_gcloud.SERVICES)
+        plain = render_gcloud.build(args, restricted)
+        annotated = render_gcloud.build_annotated(args, restricted)
+        texts = [render_gcloud.annotated_yaml(rules, args) for rules in annotated]
+        return args, plain, annotated, texts
+
+    def test_comments_dont_change_the_rules(self):
+        # The annotated files apply exactly the rules build() returns, which the Terraform test checks.
+        for name, flags in self.CASES.items():
+            _, plain, annotated, texts = self.render(flags)
+            for rules, switchable, text in zip(plain, annotated, texts):
+                with self.subTest(name):
+                    self.assertEqual(render_gcloud.active(switchable), rules)
+                    self.assertEqual(without_comments(text), "\n".join(render_gcloud.to_yaml(rules)) if rules else "[]")
+
+    def test_switching_everything_on(self):
+        for name, flags in self.CASES.items():
+            _, _, annotated, texts = self.render(flags)
+            for switchable, text in zip(annotated, texts):
+                with self.subTest(name):
+                    switched_on = render_gcloud.enabled(switchable)
+                    self.assertEqual(without_comments(render_gcloud.uncomment(text)), "\n".join(render_gcloud.to_yaml(switched_on)) if switched_on else "[]")
+
+    def test_every_databricks_number_is_explained(self):
+        projects, folders = check_rules.known_numbers()
+        for name, flags in self.CASES.items():
+            for text in self.render(flags)[3]:
+                for line in text.splitlines():
+                    for kind, number in re.findall(r'"(projects|folders)/(\d+)"', line):
+                        if number in (projects if kind == "projects" else folders):
+                            with self.subTest(name, line=line):
+                                self.assertIn("  # Databricks ", line)
+
+    def test_names_each_kind_of_project(self):
+        ingress, egress = self.render(self.CASES["existing_perimeter"])[3]
+        line = lambda text, needle: next(l for l in text.splitlines() if needle in l)
+        self.assertIn("Unity Catalog project, asia-south1", line(ingress, "570609266169"))
+        self.assertIn("control plane VPC host project, asia-south1", line(ingress, "330071231143"))
+        self.assertIn("asset project", line(egress, "323146983994"))
+        self.assertIn("all regions (the parent folder Databricks recommends)", line(ingress, "507406462483"))
+        self.assertIn("workspace service account of workspace 1234567890123456", line(ingress, self.WORKSPACE))
+        creation = line(ingress, "68422481410")
+        self.assertTrue(creation.lstrip().startswith("# - "), "us-central1 creation projects are switch-ons")
+        self.assertIn("us-central1; also an audit log delivery project, asia-south1", creation)
+
+    def test_services_the_perimeter_doesnt_restrict_are_switch_ons(self):
+        ingress, egress = self.render(self.CASES["existing_perimeter"])[3]
+        compute = [l for l in (ingress + egress).splitlines() if "compute.googleapis.com" in l and "serviceName" in l]
+        self.assertTrue(compute and all(l.lstrip().startswith("# ") for l in compute))
+        self.assertIn('# - serviceName: "container.googleapis.com"', ingress)
+        self.assertIn("artifactregistry.googleapis.com/DockerRead", egress)
+        new_ingress, _ = self.render(self.CASES["new_perimeter"])[3]
+        self.assertNotIn("container.googleapis.com", new_ingress)
+        self.assertIn('    - serviceName: "compute.googleapis.com"', new_ingress)
+
+    def test_a_list_with_nothing_active(self):
+        args, plain, _, texts = self.render(self.CASES["nothing_restricted"])
+        self.assertEqual(plain, ([], []))
+        for text in texts:
+            self.assertIn("\n[]\n", text)
+            self.assertIn("--clear-", text)
+            self.assertIn("delete the [] line", text)
+            self.assertNotIn("\n[]\n", render_gcloud.uncomment(text))
+
+    def test_a_rule_switched_on_whole_has_no_hidden_extras(self):
+        # Nothing is restricted, so each rule is one switch-on. Switching it on must give the rule the module builds,
+        # not the creation projects, BigQuery placeholder or DockerRead entry that have their own conditions.
+        args, _, annotated, texts = self.render(self.CASES["nothing_restricted"] + " --serverless-folder all --serverless-identity " + self.CREDENTIAL)
+        switched_on = render_gcloud.uncomment("".join(texts))
+        for absent in ("52212564371", "BIGQUERY_CONNECTION_ACCOUNT", "DockerRead", "container.googleapis.com"):
+            self.assertNotIn(absent, switched_on)
+        full_args = render_gcloud.parse_args("--region us-east4 --compute-project 111 --serverless-folder all --serverless-identity".split() + [self.CREDENTIAL])
+        built = render_gcloud.build(full_args)
+        for switchable, rules in zip(annotated, built):
+            self.assertEqual([r for r in render_gcloud.enabled(switchable) if r["title"] in {x["title"] for x in rules}], rules)
+
+    def test_any_identity_serverless_note(self):
+        ingress = self.render(self.CASES["serverless_only"])[3][0]
+        self.assertIn("admits any identity", ingress)
+        self.assertNotIn("named identities do", ingress)
+
+    def test_printed_commands_restrict_what_was_named(self):
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run([sys.executable, str(ROOT / "scripts" / "render_gcloud.py"), *self.CASES["existing_perimeter"].split(), "--out", folder],
+                                    capture_output=True, text=True)
+        self.assertIn("If the perimeter already exists", result.stdout)
+        self.assertIn("--perimeter-restricted-services=bigquery.googleapis.com,container.googleapis.com,storage.googleapis.com", result.stdout)
+
+    def test_labels(self):
+        args = render_gcloud.parse_args((self.CASES["serverless_only"] + " --annotate --label 111=prod workspace project").split(" --label ")[0].split()
+                                        + ["--label", "111=prod workspace project"])
+        ingress, _ = render_gcloud.build_annotated(args, set(render_gcloud.SERVICES))
+        self.assertIn('"projects/111"  # prod workspace project', render_gcloud.annotated_yaml(ingress, args))
+
+    def test_rejects_mistakes(self):
+        def rejected(flags):
+            with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit):
+                render_gcloud.parse_args(flags.split())
+            return error.getvalue()
+        base = "--region us-central1 --compute-project 1 "
+        self.assertIn("needs --annotate", rejected(base + "--label 1=x"))
+        self.assertIn("isn't a service name", rejected(base + "--restricted-service storage"))
+        self.assertIn("VALUE=TEXT", rejected(base + "--annotate --label 1"))
+        self.assertIn("leave out --restricted-service", rejected(base + "--merge-with p.json --restricted-service storage.googleapis.com"))
+
+    def test_merge_leaves_the_owners_rules_as_exported(self):
+        owner = MergeWithExistingPerimeter.OWNER_RULE
+        audit = {**owner, "title": "databricks-audit-log-delivery"}
+        perimeter = {"name": "accessPolicies/42/servicePerimeters/shared", "status": {
+            "resources": ["projects/1", "projects/3"], "restrictedServices": ["storage.googleapis.com"], "ingressPolicies": [owner, audit]}}
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "perimeter.json").write_text(json.dumps(perimeter), encoding="utf-8")
+            result = subprocess.run([sys.executable, str(ROOT / "scripts" / "render_gcloud.py"), *MergeWithExistingPerimeter.FLAGS.split(), "--annotate",
+                                     "--merge-with", f"{folder}/perimeter.json", "--out", folder], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            text = Path(folder, "ingress.yaml").read_text(encoding="utf-8")
+        plain = "\n".join(render_gcloud.to_yaml([owner]))
+        self.assertIn(plain, text)
+        self.assertEqual(text.count('"databricks-audit-log-delivery"'), 1, "a switch-on never displaces the owner's rule")
+        self.assertIn("## Databricks' control plane", text)
+
+
+class CheckRules(unittest.TestCase):
+    def test_uncomment_keeps_notes(self):
+        text = "## note\n- a: 1\n## when to switch on\n# - b: 2\n#   c: 3  # inline\n"
+        self.assertEqual(render_gcloud.uncomment(text), "## note\n- a: 1\n## when to switch on\n- b: 2\n  c: 3  # inline\n")
+
+    def test_lists_numbers_that_arent_databricks(self):
+        ours, other = check_rules.check_numbers('- resource: "projects/570609266169"\n- "projects/111"\n- resource: "folders/507406462483"')
+        self.assertEqual(ours, ["folders/507406462483", "projects/570609266169"])
+        self.assertEqual(other, ["projects/111"])
+
+    def test_a_file_that_isnt_rules_fails(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "ingress.yaml")
+            path.write_text('- title: "x"\n  ingresFrom:\n    identityType: "ANY_IDENTITY"\n', encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(check_rules.main([str(path), "--no-gcloud"]), 1)
+        self.assertIn("isn't a list of ingress or egress rules", out.getvalue())
+
+    def test_placeholders_fail_without_gcloud(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder, "ingress.yaml")
+            path.write_text('- title: "x"\n  ingressFrom:\n    identityType: "ANY_IDENTITY"\n    sources:\n    - resource: "projects/1"\n'
+                            '  ingressTo:\n    resources:\n    - "projects/AUDIT_LOG_BUCKET_PROJECT_NUMBER"\n', encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(check_rules.main([str(path), "--no-gcloud"]), 1)
+        self.assertIn("replace the placeholder AUDIT_LOG_BUCKET_PROJECT_NUMBER", out.getvalue())
+
+
+@unittest.skipUnless(check_rules.parser_available(), "the Google Cloud SDK isn't installed, or its parser didn't load")
+class CheckRulesWithGcloud(unittest.TestCase):
+    def check(self, files):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = check_rules.main([str(f) for f in files])
+        return code, out.getvalue()
+
+    def test_annotated_files_parse_as_written_and_switched_on(self):
+        for name, flags in AnnotatedRules.CASES.items():
+            with tempfile.TemporaryDirectory() as folder, self.subTest(name):
+                result = subprocess.run([sys.executable, str(ROOT / "scripts" / "render_gcloud.py"), *flags.split(), "--annotate", "--out", folder],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                code, out = self.check([Path(folder, "ingress.yaml"), Path(folder, "egress.yaml")])
+                self.assertEqual(code, 0, out)
+                self.assertIn("with every entry switched on: gcloud reads", out)
+
+    def test_unknown_fields_fail(self):
+        rule = render_gcloud.build(render_gcloud.parse_args("--region us-central1 --compute-project 1".split()))[0][0]
+        nested = json.loads(json.dumps(rule).replace('"methodSelectors"', '"methodSelector"'))
+        for broken, field in (({**rule, "ingressFrm": {"identityType": "ANY_IDENTITY"}}, "ingressFrm"), (nested, "methodSelector")):
+            with tempfile.TemporaryDirectory() as folder, self.subTest(field):
+                path = Path(folder, "ingress.yaml")
+                path.write_text("\n".join(render_gcloud.to_yaml([broken])) + "\n", encoding="utf-8")
+                code, out = self.check([path])
+                self.assertEqual(code, 1)
+                self.assertIn(field, out)
+
+
+class Samples(unittest.TestCase):
+    def test_samples_match_the_generator(self):
+        readme = (ROOT / "gcloud" / "README.md").read_text(encoding="utf-8")
+        commands = [c for c in re.findall(r"```bash\n(.*?)```", readme, re.S) if "render_gcloud.py" in c]
+        self.assertTrue(commands)
+        for command in commands:
+            flags = shlex.split(command.replace("\\\n", " "))[2:]
+            prefix = "sample-annotated-" if "--annotate" in flags else "sample-"
+            with tempfile.TemporaryDirectory() as folder, self.subTest(prefix):
+                result = subprocess.run([sys.executable, str(ROOT / "scripts" / "render_gcloud.py"), *flags, "--out", folder], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for direction in ("ingress", "egress"):
+                    self.assertEqual(Path(folder, f"{direction}.yaml").read_text(encoding="utf-8"),
+                                     (ROOT / "gcloud" / f"{prefix}{direction}.yaml").read_text(encoding="utf-8"), f"regenerate {prefix}{direction}.yaml")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,126 @@
+## VPC Service Controls rules for Databricks, written by scripts/render_gcloud.py --annotate.
+## Lines that start with "# " are entries you can switch on: delete the "# " after the indent on each of their lines.
+## Lines that start with "## " explain what follows. Inline comments say what each Databricks project, folder and
+## account is, and each project you passed or labelled with --label.
+
+## Databricks' control plane managing cluster VMs and the workspace bucket in your projects. Databricks
+## documents Any identity for this rule; its sources, Databricks' control plane and Unity Catalog projects for
+## the region, which are the same for every customer there, limit it, together with IAM on your resources.
+## BigQuery is in it for Lakehouse Federation, as in Databricks' example rule.
+- title: "databricks-control-plane"
+  ingressFrom:
+    identityType: "ANY_IDENTITY"
+    sources:
+    - resource: "projects/68422481410"  # Databricks control plane VPC host project, us-central1; also an audit log delivery project, us-central1
+    - resource: "projects/85638097580"  # Databricks control plane VPC host project, us-central1; also an audit log delivery project, us-central1
+    - resource: "projects/52212564371"  # Databricks control plane VPC host project, us-central1
+    - resource: "projects/683414710976"  # Databricks Unity Catalog project, us-central1
+  ingressTo:
+    resources:
+    - "projects/111111111111"  # workspace project
+    - "projects/222222222222"  # VPC host project
+    operations:
+    - serviceName: "bigquery.googleapis.com"
+      methodSelectors:
+      - method: "*"
+    ## Switch on in the same change that restricts cloudkms.googleapis.com.
+    # - serviceName: "cloudkms.googleapis.com"
+    #   methodSelectors:
+    #   - method: "*"
+    ## Switch on in the same change that restricts cloudresourcemanager.googleapis.com.
+    # - serviceName: "cloudresourcemanager.googleapis.com"
+    #   methodSelectors:
+    #   - method: "*"
+    ## Switch on in the same change that restricts compute.googleapis.com.
+    # - serviceName: "compute.googleapis.com"
+    #   methodSelectors:
+    #   - method: "*"
+    ## Switch on in the same change that restricts iam.googleapis.com.
+    # - serviceName: "iam.googleapis.com"
+    #   methodSelectors:
+    #   - method: "*"
+    ## Switch on in the same change that restricts logging.googleapis.com.
+    # - serviceName: "logging.googleapis.com"
+    #   methodSelectors:
+    #   - method: "*"
+    ## Switch on in the same change that restricts serviceusage.googleapis.com.
+    # - serviceName: "serviceusage.googleapis.com"
+    #   methodSelectors:
+    #   - method: "*"
+    - serviceName: "storage.googleapis.com"
+      methodSelectors:
+      - method: "*"
+
+## Unity Catalog in Databricks' control plane reaching your data projects, for example to validate external
+## locations and upload files to volumes.
+- title: "databricks-control-plane-data"
+  ingressFrom:
+    identityType: "ANY_IDENTITY"
+    sources:
+    - resource: "projects/68422481410"  # Databricks control plane VPC host project, us-central1; also an audit log delivery project, us-central1
+    - resource: "projects/85638097580"  # Databricks control plane VPC host project, us-central1; also an audit log delivery project, us-central1
+    - resource: "projects/52212564371"  # Databricks control plane VPC host project, us-central1
+    - resource: "projects/683414710976"  # Databricks Unity Catalog project, us-central1
+  ingressTo:
+    resources:
+    - "projects/333333333333"  # data project
+    operations:
+    - serviceName: "storage.googleapis.com"
+      methodSelectors:
+      - method: "*"
+    ## Switch on for Lakehouse Federation to BigQuery, as --bigquery-federation does, and add the BigQuery
+    ## projects to resources. Databricks' federation page also lists bigquerystorage.googleapis.com: add it
+    ## too if the perimeter restricts it (untested).
+    # - serviceName: "bigquery.googleapis.com"
+    #   methodSelectors:
+    #   - method: "*"
+
+## Serverless compute reading and writing your data. Serverless folders contain projects that Databricks
+## shares across customers, so the folder alone doesn't limit this rule to your workspaces. Naming your
+## storage credential accounts can limit it to the workloads that use them, as Databricks documents.
+- title: "databricks-serverless-folder"
+  ingressFrom:
+    identities:
+    - "serviceAccount:db-uc-credential-example@uc-uscentral1.iam.gserviceaccount.com"  # Databricks-generated Unity Catalog account, usually a storage credential's; see Catalog > Connect > Credentials
+    - "serviceAccount:db-1234567890123456@prod-gcp-us-central1.iam.gserviceaccount.com"  # workspace service account of workspace 1234567890123456
+    ## With BigQuery switched on: Databricks' federation page says the connector gets its tokens from the
+    ## compute plane, with the connection's service account key. If the violation log shows that account, name
+    ## it here (untested).
+    # - "serviceAccount:BIGQUERY_CONNECTION_ACCOUNT@PROJECT_ID.iam.gserviceaccount.com"  # replace: the service account whose key is in the BigQuery connection
+    sources:
+    - resource: "folders/507406462483"  # Databricks serverless compute, all regions (the parent folder Databricks recommends)
+  ingressTo:
+    resources:
+    - "projects/111111111111"  # workspace project
+    - "projects/222222222222"  # VPC host project
+    - "projects/333333333333"  # data project
+    operations:
+    - serviceName: "storage.googleapis.com"
+      methodSelectors:
+      - method: "*"
+    ## Switch on for Lakehouse Federation to BigQuery, as --bigquery-federation does, and add the BigQuery
+    ## projects to resources. Databricks' federation page also lists bigquerystorage.googleapis.com: add it
+    ## too if the perimeter restricts it (untested).
+    # - serviceName: "bigquery.googleapis.com"
+    #   methodSelectors:
+    #   - method: "*"
+
+## Databricks delivering audit logs to your bucket.
+## Switch on only if Databricks delivers audit logs to a bucket in the perimeter, and replace the project.
+## --audit-log-project writes this rule for you.
+# - title: "databricks-audit-log-delivery"
+#   ingressFrom:
+#     identities:
+#     - "serviceAccount:log-delivery@databricks-prod-master.iam.gserviceaccount.com"  # Databricks audit log delivery service account
+#     sources:
+#     - resource: "projects/68422481410"  # Databricks audit log delivery project, us-central1; also a control plane VPC host project, us-central1
+#     - resource: "projects/85638097580"  # Databricks audit log delivery project, us-central1; also a control plane VPC host project, us-central1
+#     - resource: "projects/682883591785"  # Databricks audit log delivery project, us-central1
+#     - resource: "projects/889794603906"  # Databricks audit log delivery project, us-central1
+#   ingressTo:
+#     resources:
+#     - "projects/AUDIT_LOG_BUCKET_PROJECT_NUMBER"  # replace: the project with the audit log bucket
+#     operations:
+#     - serviceName: "storage.googleapis.com"
+#       methodSelectors:
+#       - method: "*"

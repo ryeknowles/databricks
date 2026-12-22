@@ -43,7 +43,7 @@ terraform apply plan
 
 Then use Databricks normally for a few days, [read the dry-run log](docs/deploy.md#3-read-the-dry-run-log), fix what it shows, and [enforce](docs/deploy.md#5-enforce).
 
-No Terraform? [`scripts/render_gcloud.py`](scripts/render_gcloud.py) writes the same rules as YAML and prints the `gcloud` commands. See [Deploy with gcloud](docs/deploy.md#deploy-with-gcloud).
+No Terraform? [`scripts/render_gcloud.py`](scripts/render_gcloud.py) writes the same rules as YAML and prints the `gcloud` commands. See [Deploy with gcloud](docs/deploy.md#deploy-with-gcloud). With `--annotate` it comments every Databricks project and account, and the projects you pass, and adds entries to switch on later, for a security team to review, and [`scripts/check_rules.py`](scripts/check_rules.py) checks the files with gcloud's own parser. See [Annotated files](docs/deploy.md#annotated-files).
 
 ## Use cases
 

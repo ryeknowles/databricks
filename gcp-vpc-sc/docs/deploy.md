@@ -248,6 +248,36 @@ The script covers Databricks' crossings. Add your own people, pipelines and egre
 
 `dry-run enforce` replaces the enforced configuration with the dry-run one, and leaves the perimeter without a separate dry run. To roll back, use the `--clear-resources` command above, then the `dry-run update` that follows it.
 
+### Annotated files
+
+For files a security team reviews and applies later, add `--annotate`. Every Databricks project number, folder and service account, and every project you pass or `--label`, gets an inline comment saying what it is, and every rule a note saying what it's for. Entries the flags didn't choose are written commented out, under a note that says when to switch them on:
+
+- operations on APIs the perimeter doesn't restrict yet, to go in with the change that restricts the API. A rule with no API restricted yet is written commented out as a whole, without the optional entries below: rerun the script once the APIs are restricted,
+- the us-central1 projects for creating a workspace, a BigQuery entry for Lakehouse Federation if the perimeter restricts BigQuery and `--bigquery-federation` is off, an audit log delivery rule with a placeholder project, and a system tables egress rule,
+- entries from the example rules on Databricks' [inbound Private Service Connect page](https://docs.databricks.com/gcp/en/security/network/front-end/front-end-private-connect#configure-vpc-service-controls-optional) that the [classic page's example](https://docs.databricks.com/gcp/en/security/network/classic/private-service-connect#configure-vpc-service-controls-optional) and the module don't have: `artifactregistry.googleapis.com/DockerRead` in the egress rule, and `container.googleapis.com` if the perimeter restricts it.
+
+If you can't export the perimeter, `--restricted-service` names the APIs it restricts today; repeat it for each. The printed create commands then restrict only those. `--label` sets the comment for one of your projects or accounts:
+
+```bash
+python scripts/render_gcloud.py \
+  --region us-central1 \
+  --compute-project 111111111111 \
+  --serverless-folder all \
+  --serverless-identity serviceAccount:CREDENTIAL@uc-uscentral1.iam.gserviceaccount.com \
+  --restricted-service storage.googleapis.com --restricted-service bigquery.googleapis.com \
+  --annotate --label 111111111111="production workspace project"
+```
+
+Lines that start with `# ` are entries to switch on: delete the `# ` after the indent on each of their lines. Lines that start with `## ` explain. With the comments taken out, the files hold the same rules as without `--annotate`. It works with `--merge-with` too, and leaves the owner's rules as exported. [`gcloud/`](../gcloud) has a sample.
+
+Check the files before they go anywhere:
+
+```bash
+python scripts/check_rules.py out/ingress.yaml out/egress.yaml
+```
+
+It reads each file with gcloud's own parser, as written and with every entry switched on. That runs offline, with no sign-in. It fails on fields the API doesn't define: gcloud refuses one at the top of a rule, but accepts one inside it, such as a misspelled `methodSelectors`. It also fails on a placeholder that `--annotate` writes or these docs use, such as `AUDIT_LOG_BUCKET_PROJECT_NUMBER` or `CREDENTIAL`, left in a line that isn't commented out; your own placeholders aren't checked. It lists project numbers that aren't Databricks', for you to confirm they're yours. `--live` also compares the project numbers and folder IDs with Databricks' page. It needs the Google Cloud SDK; `--no-gcloud` skips the parser.
+
 ## Add the rules to a perimeter you already have
 
 A project can be in only one regular perimeter. If yours are already in one, by name or [through a folder](plan.md#3-get-access), for example one your security team or a partner built, add Databricks' rules to that perimeter with its owner instead of creating a second one.
@@ -306,6 +336,8 @@ The files then hold the perimeter's own rules, in their order, followed by Datab
 - warns about projects the rules name that aren't listed in the perimeter's resources, and says how to check them if the perimeter holds folders,
 - prints a `dry-run update` with the etag from your export, so that the update fails if anything changed in between. The etag belongs to the whole access policy, so a change to any perimeter in it counts. Export again and rerun,
 - writes `before-ingress.yaml` and `before-egress.yaml`, the enforced rules from your export, and prints the command that puts them back.
+
+Add `--annotate` for [annotated files](#annotated-files). The owner's rules stay as exported, and Databricks' operations on APIs the perimeter doesn't protect are written as entries to switch on later instead of being left out.
 
 **Replacing older rules.** Look for rules that already admit Databricks another way, such as a regional serverless project number from an older guide. Prove that the new rules work without them in an [enforced test perimeter](serverless.md#test-serverless-rules-enforced) first. The dry run may not be enough: in a December 2026 test, a dry run with neither rule logged none of the serverless requests that its enforced side let in. Then remove the old rules from the files, update the dry run, and enforce.
 

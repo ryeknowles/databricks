@@ -20,6 +20,12 @@ If your projects are already in a perimeter, export it and add --merge-with:
 The files then hold the perimeter's own rules followed by Databricks' rules,
 because gcloud's --set-ingress-policies replaces the whole list.
 
+For files that a security team reviews, add --annotate: every Databricks project,
+folder and account, and each project you pass or --label, gets a comment saying what it is, and entries for later, such as APIs the
+perimeter doesn't restrict yet, are written commented out with a note saying when to
+switch them on. --restricted-service names what an existing perimeter restricts, if
+you don't export it. Then check the files with scripts/check_rules.py.
+
 The rules are the same ones the Terraform module builds; tests/ compares the two.
 """
 
@@ -28,6 +34,7 @@ import json
 import re
 import shlex
 import sys
+import textwrap
 from pathlib import Path
 
 CATALOG = json.loads((Path(__file__).resolve().parent.parent / "modules" / "databricks-vpc-sc" / "regions.json").read_text(encoding="utf-8"))
@@ -44,6 +51,58 @@ SERVICES = [
 ]
 LOG_DELIVERY = "serviceAccount:log-delivery@databricks-prod-master.iam.gserviceaccount.com"
 
+# For --annotate: what each kind of Databricks project is, and what each rule is for.
+FIELD_NAMES = {
+    "control_plane_projects": "control plane VPC host project",
+    "unity_catalog_projects": "Unity Catalog project",
+    "asset_projects": "control plane asset project",
+    "audit_log_projects": "audit log delivery project",
+    "system_tables_projects": "system tables project",
+}
+PREFER = {
+    "databricks-control-plane": ["control_plane_projects", "unity_catalog_projects"],
+    "databricks-control-plane-data": ["control_plane_projects", "unity_catalog_projects"],
+    "databricks-audit-log-delivery": ["audit_log_projects"],
+    "databricks-managed-resources": ["asset_projects", "control_plane_projects"],
+    "databricks-system-tables": ["system_tables_projects"],
+}
+RULE_NOTES = {
+    "databricks-control-plane-data": [
+        "Unity Catalog in Databricks' control plane reaching your data projects, for example to validate external",
+        "locations and upload files to volumes."],
+    "databricks-serverless-folder": [
+        "Serverless compute reading and writing your data. Serverless folders contain projects that Databricks shares",
+        "across customers, so the folder alone doesn't limit this rule to your workspaces. Naming your storage credential",
+        "accounts can limit it to the workloads that use them, as Databricks documents."],
+    "databricks-serverless-psc-endpoint": ["Serverless compute reaching your data through your dedicated private endpoint for Google APIs."],
+    "databricks-audit-log-delivery": ["Databricks delivering audit logs to your bucket."],
+    "databricks-managed-resources": [
+        "Classic compute reaching Databricks-managed storage in Databricks' projects. Keep it limited to these",
+        "projects, never all projects."],
+    "databricks-system-tables": ["Classic compute reaching the system tables project."],
+}
+HEADER = [
+    "## VPC Service Controls rules for Databricks, written by scripts/render_gcloud.py --annotate.",
+    '## Lines that start with "# " are entries you can switch on: delete the "# " after the indent on each of their lines.',
+    '## Lines that start with "## " explain what follows. Inline comments say what each Databricks project, folder and',
+    "## account is, and each project you passed or labelled with --label.",
+]
+PLACEHOLDER_PROJECT = "AUDIT_LOG_BUCKET_PROJECT_NUMBER"
+PLACEHOLDER_CONNECTION = "serviceAccount:BIGQUERY_CONNECTION_ACCOUNT@PROJECT_ID.iam.gserviceaccount.com"
+
+
+def catalog_index():
+    """Project number -> {field: [regions that list it]}, from regions.json."""
+    index = {}
+    for region, data in CATALOG["regions"].items():
+        for field in FIELD_NAMES:
+            for number in data[field]:
+                index.setdefault(number, {}).setdefault(field, []).append(region)
+    return index
+
+
+INDEX = catalog_index()
+
 
 def unique(items):
     return list(dict.fromkeys(items))
@@ -54,7 +113,7 @@ def operations(services):
 
 
 def ingress_rule(title, sources, projects, services, identities=None):
-    who = {"identities": identities} if identities else {"identityType": "ANY_IDENTITY"}
+    who = {"identities": list(identities)} if identities else {"identityType": "ANY_IDENTITY"}
     return {
         "title": title,
         "ingressFrom": {**who, "sources": sources},
@@ -126,24 +185,242 @@ def build_all(args):
     return ingress, egress
 
 
-def to_yaml(value, indent=0):
-    """YAML for the rules above, and for rules exported from a perimeter. Every string is quoted."""
+class SwitchOn:
+    """A list item that --annotate writes commented out, under a note that says when to switch it on."""
+
+    def __init__(self, value, note=None):
+        self.value, self.note = value, note
+
+
+def active(value):
+    """The rules as written to the files: switch-on items left out."""
+    if isinstance(value, dict):
+        return {k: active(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [active(v) for v in value if not isinstance(v, SwitchOn)]
+    return value
+
+
+def enabled(value):
+    """The rules with every switch-on item switched on."""
+    if isinstance(value, SwitchOn):
+        return enabled(value.value)
+    if isinstance(value, dict):
+        return {k: enabled(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [enabled(v) for v in value]
+    return value
+
+
+def without_switch_ons(value, keep=()):
+    """The value with switch-on items left out, except operations on the services in keep, which are switched on."""
+    if isinstance(value, SwitchOn):
+        return without_switch_ons(value.value, keep)
+    if isinstance(value, dict):
+        return {k: without_switch_ons(v, keep) for k, v in value.items()}
+    if isinstance(value, list):
+        return [without_switch_ons(v, keep) for v in value
+                if not isinstance(v, SwitchOn) or (isinstance(v.value, dict) and v.value.get("serviceName") in keep)]
+    return value
+
+
+def operation(service, methods=("*",)):
+    return {"serviceName": service, "methodSelectors": [{"method": m} for m in methods]}
+
+
+def build_annotated(args, restricted):
+    """The rules of build(), plus switch-on items: operations on services the perimeter doesn't restrict yet,
+    and entries Databricks documents for cases the flags didn't choose. active() of the result is build()."""
+    ingress, egress = build_all(args)
+    regions = [CATALOG["regions"][r] for r in args.region]
+
+    def switch_unrestricted(rule, direction):
+        to = rule[f"{direction}To"]
+        built = sorted({o["serviceName"] for o in to["operations"] if not isinstance(o, SwitchOn)})
+        to["operations"] = [o if isinstance(o, SwitchOn) or o["serviceName"] in restricted else
+                            SwitchOn(o, f"Switch on in the same change that restricts {o['serviceName']}.") for o in to["operations"]]
+        if not active(to["operations"]):
+            # Only the rule as the module builds it: entries that are conditional on something else stay out.
+            services = [s for s in built if s not in restricted]
+            return SwitchOn(without_switch_ons(rule, keep=built),
+                            f"Switch on in the same change that restricts any of {', '.join(services)}. Rerun the script then for the optional entries.")
+        return rule
+
+    titled = {r["title"]: r for r in ingress + egress}
+    if (rule := titled.get("databricks-control-plane")) is not None:
+        sources = rule["ingressFrom"]["sources"]
+        creation = [f"projects/{n}" for n in CATALOG["regions"]["us-central1"]["control_plane_projects"]]
+        missing = [p for p in creation if {"resource": p} not in sources]
+        for i, project in enumerate(missing):
+            sources.append(SwitchOn({"resource": project}, None if i else
+                                    "Switch on these us-central1 control plane projects while you create a workspace (or use "
+                                    "--workspace-creation). Databricks' example rule lists them as only required for workspace creation."))
+        if "container.googleapis.com" in restricted:
+            rule["ingressTo"]["operations"].append(SwitchOn(operation("container.googleapis.com"),
+                "Databricks' inbound Private Service Connect page lists container.googleapis.com in its example rule; the classic "
+                "Private Service Connect page doesn't. GKE is Databricks' legacy deployment model: switch on only if the violation "
+                "log shows a Databricks source calling it."))
+    if not args.bigquery_federation and "bigquery.googleapis.com" in restricted:
+        for title in ("databricks-control-plane-data", "databricks-serverless-folder", "databricks-serverless-psc-endpoint"):
+            if (rule := titled.get(title)) is not None:
+                rule["ingressTo"]["operations"].append(SwitchOn(operation("bigquery.googleapis.com"),
+                    "Switch on for Lakehouse Federation to BigQuery, as --bigquery-federation does, and add the BigQuery projects to "
+                    "resources. Databricks' federation page also lists bigquerystorage.googleapis.com: add it too if the perimeter "
+                    "restricts it (untested)."))
+                if title != "databricks-control-plane-data" and "identities" in rule["ingressFrom"]:
+                    rule["ingressFrom"]["identities"].append(SwitchOn(PLACEHOLDER_CONNECTION,
+                        "With BigQuery switched on: Databricks' federation page says the connector gets its tokens from the "
+                        "compute plane, with the connection's service account key. If the violation log shows that account, "
+                        "name it here (untested)."))
+    if (rule := titled.get("databricks-managed-resources")) is not None:
+        rule["egressTo"]["operations"].append(SwitchOn(operation("artifactregistry.googleapis.com", ["artifactregistry.googleapis.com/DockerRead"]),
+            "Databricks' inbound Private Service Connect page lists this entry in its example egress rule; the classic page "
+            "doesn't. Switch it on when artifactregistry.googleapis.com is restricted."))
+
+    ingress = [switch_unrestricted(r, "ingress") for r in ingress]
+    egress = [switch_unrestricted(r, "egress") for r in egress]
+    if not args.audit_log_project:
+        ingress.append(SwitchOn(ingress_rule("databricks-audit-log-delivery", [{"resource": f"projects/{n}"} for n in unique(n for r in regions for n in r["audit_log_projects"])],
+                                             [PLACEHOLDER_PROJECT], {"storage.googleapis.com": ["*"]}, [LOG_DELIVERY]),
+                                "Switch on only if Databricks delivers audit logs to a bucket in the perimeter, and replace the project. "
+                                "--audit-log-project writes this rule for you."))
+    tables = unique(n for r in regions for n in r["system_tables_projects"])
+    if args.compute_project and args.classic and tables:
+        egress.append(SwitchOn({"title": "databricks-system-tables", "egressFrom": {"identityType": "ANY_IDENTITY"},
+                                "egressTo": {"resources": [f"projects/{n}" for n in tables], "operations": [operation("storage.googleapis.com")]}},
+                               "Switch on only if the violation log shows classic compute calling this project."))
+    return ingress, egress
+
+
+def to_lines(value, indent=0):
+    """(text, comment column or None, note or None) per line. A switch-on item is commented out at its own column."""
     pad = "  " * indent
     lines = []
     if isinstance(value, dict):
         for key, item in value.items():
             if isinstance(item, (dict, list)) and item:
-                lines += [f"{pad}{key}:", *to_yaml(item, indent if isinstance(item, list) else indent + 1)]
+                lines += [(f"{pad}{key}:", None, None), *to_lines(item, indent if isinstance(item, list) else indent + 1)]
             else:
-                lines.append(f"{pad}{key}: {json.dumps(item)}")
+                lines.append((f"{pad}{key}: {json.dumps(item)}", None, None))
     else:
         for item in value:
-            if isinstance(item, dict) and item:
-                first, *rest = to_yaml(item, indent + 1)
-                lines += [f"{pad}- {first.strip()}", *rest]
+            switch = isinstance(item, SwitchOn)
+            item_value = enabled(item.value) if switch else item
+            if isinstance(item_value, dict) and item_value:
+                (first, column, note), *rest = to_lines(item_value, indent + 1)
+                block = [(f"{pad}- {first.strip()}", column, note), *rest]
             else:
-                lines.append(f"{pad}- {json.dumps(item)}")
+                block = [(f"{pad}- {json.dumps(item_value)}", None, None)]
+            if switch:
+                block = [(text, len(pad), item.note if i == 0 else None) for i, (text, _, _) in enumerate(block)]
+            lines += block
     return lines
+
+
+def to_yaml(value, indent=0):
+    """YAML for the rules above, and for rules exported from a perimeter. Every string is quoted."""
+    return [text for text, _, _ in to_lines(value, indent)]
+
+
+def article(noun):
+    return "an" if noun[0] in "aeiou" else "a"
+
+
+def where(regions, args):
+    listed = [r for r in regions if r in args.region] or regions
+    return ", ".join(listed) if len(listed) <= 3 else f"listed for {len(listed)} regions"
+
+
+def describe(value, title, args):
+    """The inline comment for a project, folder, account or endpoint in the rule called title."""
+    if value in args.labels:
+        return args.labels[value]
+    if match := re.fullmatch(r"projects/(\w+)", value):
+        number = match.group(1)
+        if number in args.labels:
+            return args.labels[number]
+        if number in args.compute_project:
+            return "your project where Databricks runs (--compute-project)"
+        if number in args.data_project:
+            return "your data project (--data-project)"
+        if number == PLACEHOLDER_PROJECT:
+            return "replace: the project with the audit log bucket"
+        fields = INDEX.get(number)
+        if not fields:
+            return None
+        order = PREFER.get(title, []) + [f for f in FIELD_NAMES if f not in PREFER.get(title, [])]
+        first, *others = [f for f in order if f in fields]
+        text = f"Databricks {FIELD_NAMES[first]}, {where(fields[first], args)}"
+        return text + "".join(f"; also {article(FIELD_NAMES[f])} {FIELD_NAMES[f]}, {where(fields[f], args)}" for f in others)
+    if match := re.fullmatch(r"folders/(\d+)", value):
+        folder = match.group(1)
+        if folder == CATALOG["all_regions_serverless_folder"]:
+            return "Databricks serverless compute, all regions (the parent folder Databricks recommends)"
+        return next((f"Databricks serverless compute, {r}" for r, d in CATALOG["regions"].items() if d["serverless_folder"] == folder), None)
+    if value == LOG_DELIVERY:
+        return "Databricks audit log delivery service account"
+    if value == PLACEHOLDER_CONNECTION:
+        return "replace: the service account whose key is in the BigQuery connection"
+    if match := re.fullmatch(r"serviceAccount:db-(\d{16})@prod-gcp-[a-z0-9-]+\.iam\.gserviceaccount\.com", value):
+        return f"workspace service account of workspace {match.group(1)}"
+    if re.fullmatch(r"serviceAccount:db-uc-credential-[^@]+@uc-[a-z0-9]+\.iam\.gserviceaccount\.com", value):
+        return "Databricks-generated Unity Catalog account, usually a storage credential's; see Catalog > Connect > Credentials"
+    if value.startswith("//compute.googleapis.com/"):
+        return "your dedicated private endpoint for Google APIs (serverless)"
+    return None
+
+
+def rule_notes(rule):
+    """The note above a rule, worded for what the rule holds."""
+    title = rule.get("title")
+    services = {o.get("serviceName") for o in rule.get("ingressTo", {}).get("operations", [])}
+    if title == "databricks-control-plane":
+        work = "managing cluster VMs and the workspace bucket" if "compute.googleapis.com" in services else "managing the workspace bucket"
+        lines = [f"Databricks' control plane {work} in your projects. Databricks documents Any identity for this rule;",
+                 "its sources, Databricks' control plane and Unity Catalog projects for the region, which are the same for every",
+                 "customer there, limit it, together with IAM on your resources."]
+        if "bigquery.googleapis.com" in services:
+            lines.append("BigQuery is in it for Lakehouse Federation, as in Databricks' example rule.")
+        return lines
+    if title == "databricks-serverless-folder" and "identityType" in rule.get("ingressFrom", {}):
+        return ["Serverless compute reading and writing your data. Serverless folders contain projects that Databricks shares",
+                "across customers, and this rule admits any identity from them, so IAM permissions on your resources are",
+                "what limit it. Name your storage credential and workspace accounts instead to narrow it."]
+    return RULE_NOTES.get(title, [])
+
+
+def annotated_yaml(rules, args, titles=None):
+    """The rules as commented YAML. titles: the rules to annotate (default: all), so a merged owner's rules stay as exported."""
+    lines = list(HEADER)
+    if not active(rules):
+        lines.append("## No rule is active, so apply this list with --clear-...-policies (gcloud refuses an empty file).")
+        if count_switch_ons(rules):
+            lines.append("## To switch a rule on, delete the [] line too.")
+        lines.append("[]")
+    notes = {r.get("title"): rule_notes(r) for r in (enabled(r) for r in rules) if isinstance(r, dict)}
+    title = None
+    for text, column, note in to_lines(rules):
+        if match := re.match(r'^- title: (".*")$', text):
+            title = json.loads(match.group(1))
+            lines.append("")
+            if titles is None or title in titles:
+                lines += textwrap.wrap(" ".join(notes.get(title, [])), width=110, initial_indent="## ", subsequent_indent="## ")
+        if note:
+            lines += textwrap.wrap(note, width=110, initial_indent=" " * column + "## ", subsequent_indent=" " * column + "## ")
+        if titles is None or title in titles:
+            value = re.search(r'"((?:projects|folders)/\w+|(?:serviceAccount|user|group):[^"]+|//compute\.googleapis\.com/[^"]+)"', text)
+            if value and (comment := describe(value.group(1), title, args)):
+                text = f"{text}  # {comment}"
+        lines.append(text if column is None else " " * column + "# " + text[column:])
+    return "\n".join(lines) + "\n"
+
+
+def uncomment(text):
+    """What a reader gets by switching on every entry: '# ' removed from commented lines, '## ' notes kept."""
+    lines = [re.sub(r"^(\s*)# (?!#)", r"\1", line) if not re.match(r"^\s*##", line) else line for line in text.splitlines()]
+    if any(re.match(r"^\s*# (?!#)", line) for line in text.splitlines()):
+        lines = [line for line in lines if line.strip() != "[]"]
+    return "\n".join(lines) + "\n"
 
 
 def shell_path(path):
@@ -162,10 +439,10 @@ def rule_flags(prefix, ingress, egress, folder, names=("ingress.yaml", "egress.y
 CONTINUE = " \\\n"
 
 
-def commands(args, out, ingress, egress):
+def commands(args, out, ingress, egress, restricted=None):
     members = ",".join(f"projects/{p}" for p in args.compute_project + args.data_project)
     create = CONTINUE.join([
-        f"  --perimeter-restricted-services={','.join(SERVICES)}",
+        f"  --perimeter-restricted-services={','.join(SERVICES if restricted is None else sorted(restricted))}",
         *[f"  --perimeter-{d}-policies={shell_path(out / (d + '.yaml'))}" for d, rules in (("ingress", ingress), ("egress", egress)) if rules],
     ])
     update = CONTINUE.join(rule_flags("set", ingress, egress, out))
@@ -211,7 +488,7 @@ def merge(existing, ours):
     return [r for r in existing if r.get("title") not in titles] + ours
 
 
-def merge_warnings(config, ingress, egress):
+def merge_warnings(config, ingress, egress, annotated=False):
     members = set(config.get("resources", []))
     targets = unique(p for r in ingress for p in r["ingressTo"]["resources"])
     warnings = []
@@ -222,7 +499,8 @@ def merge_warnings(config, ingress, egress):
         warnings.append(f"Not listed in the perimeter's resources: {', '.join(missing)}. {inherited} with the owner to add {'it' if folders else 'them'}, for example with "
                         f"--add-resources={'PROJECT' if folders else ','.join(missing)} on the dry-run update.")
     if "storage.googleapis.com" not in config.get("restrictedServices", []):
-        warnings.append("The perimeter doesn't protect storage.googleapis.com, so the Cloud Storage rules were left out. Add the service first.")
+        warnings.append("The perimeter doesn't protect storage.googleapis.com, so the Cloud Storage rules were "
+                        + ("written as entries to switch on later." if annotated else "left out.") + " Add the service first.")
     titles = {r["title"] for r in ingress + egress}
     older = [r["title"] for r in config.get("ingressPolicies", []) + config.get("egressPolicies", [])
              if r.get("title", "").startswith("databricks-") and r["title"] not in titles]
@@ -284,6 +562,13 @@ def parse_args(argv=None):
     parser.add_argument("--any-serverless-identity", action="store_true", help="don't limit serverless access to named identities")
     parser.add_argument("--bigquery-federation", action="store_true", help="also admit the control plane and serverless compute to BigQuery")
     parser.add_argument("--audit-log-project", action="append", default=[], metavar="NUMBER", help="perimeter project with the audit log bucket")
+    parser.add_argument("--annotate", action="store_true",
+                        help="comment the files: what each project, folder and account is, and entries to switch on later")
+    parser.add_argument("--restricted-service", action="append", default=[], metavar="SERVICE",
+                        help="a service the perimeter restricts today, for a perimeter you don't export with --merge-with; repeat for more. "
+                             "Rules for other services are left out, or with --annotate written as entries to switch on later")
+    parser.add_argument("--label", action="append", default=[], metavar="VALUE=TEXT",
+                        help="with --annotate, the comment for one of your projects or accounts, for example 111111111111=prod workspace project")
     parser.add_argument("--name", default="databricks", help="perimeter name (default: databricks)")
     parser.add_argument("--merge-with", type=Path, metavar="FILE",
                         help="add the rules to an existing perimeter: JSON from gcloud access-context-manager perimeters describe NAME --policy=POLICY --format=json")
@@ -310,35 +595,97 @@ def parse_args(argv=None):
                 parser.error(f"{endpoint!r} doesn't end in projects/PROJECT/global/forwardingRules/NAME")
     elif args.serverless_identity or args.any_serverless_identity:
         parser.error("add --serverless-folder or --serverless-psc-endpoint to say where serverless compute connects from")
+    for service in args.restricted_service:
+        if not re.fullmatch(r"[a-z0-9.-]+\.googleapis\.com", service):
+            parser.error(f"{service!r} isn't a service name, for example storage.googleapis.com")
+    if args.restricted_service and args.merge_with:
+        parser.error("--merge-with reads the restricted services from the export; leave out --restricted-service")
+    if args.label and not args.annotate:
+        parser.error("--label needs --annotate")
+    args.labels = {}
+    for label in args.label:
+        value, sep, text = label.partition("=")
+        if not sep or not value or not text.strip() or '"' in text or "\n" in text:
+            parser.error(f"{label!r} should be VALUE=TEXT, with no double quotes in the text")
+        args.labels[value] = text.strip()
     return args
+
+
+def merge_annotated(existing, ours):
+    """merge() for annotated rules: a switch-on rule never displaces one of the owner's rules."""
+    replaced = {r["title"] for r in ours if not isinstance(r, SwitchOn)}
+    kept = [r for r in existing if r.get("title") not in replaced]
+    titles = {r.get("title") for r in kept}
+    return kept + [r for r in ours if not (isinstance(r, SwitchOn) and r.value["title"] in titles)]
+
+
+def count_switch_ons(value):
+    if isinstance(value, SwitchOn):
+        return 1
+    if isinstance(value, dict):
+        return sum(count_switch_ons(v) for v in value.values())
+    if isinstance(value, list):
+        return sum(count_switch_ons(v) for v in value)
+    return 0
+
+
+EXISTING_NOTE = """
+These files hold only Databricks' rules. If the perimeter already exists with rules of
+its own, don't apply them as they are: gcloud's --set-ingress-policies and
+--set-egress-policies replace the whole list. Add these entries to an export of the
+perimeter's lists, or rerun with --merge-with and the export
+(gcloud access-context-manager perimeters describe NAME --policy=POLICY --format=json).
+For a new perimeter that restricts only the services you named, the commands follow.
+Check the files first with: python scripts/check_rules.py {files}
+"""
 
 
 def main():
     args = parse_args()
+    restricted = set(SERVICES)
     if args.merge_with:
         perimeter = read_json(args.merge_with)
         if perimeter.get("name", "").count("/") != 3 or "/servicePerimeters/" not in perimeter["name"]:
             sys.exit(f"{args.merge_with} isn't a perimeter. Export one with: gcloud access-context-manager perimeters describe NAME --policy=POLICY --format=json")
         config, has_dry_run = starting_config(perimeter)
-        ours = build(args, restricted=set(config.get("restrictedServices", [])))
-        warnings = merge_warnings(config, *ours)
+        restricted = set(config.get("restrictedServices", []))
+    elif args.restricted_service:
+        restricted = set(args.restricted_service)
+    ours = build(args, restricted=restricted)
+    annotated = build_annotated(args, restricted) if args.annotate else None
+    texts = {}
+    if args.merge_with:
+        warnings = merge_warnings(config, *ours, annotated=bool(annotated))
         ingress, egress = merge(config.get("ingressPolicies", []), ours[0]), merge(config.get("egressPolicies", []), ours[1])
         enforced = perimeter.get("status") or {}
         files = {"ingress.yaml": ingress, "egress.yaml": egress,
                  "before-ingress.yaml": enforced.get("ingressPolicies", []), "before-egress.yaml": enforced.get("egressPolicies", [])}
+        if annotated:
+            mine = {r["title"] for r in ours[0] + ours[1]} | {r.value["title"] for r in annotated[0] + annotated[1] if isinstance(r, SwitchOn)}
+            for name, existing, rules in (("ingress.yaml", config.get("ingressPolicies", []), annotated[0]),
+                                          ("egress.yaml", config.get("egressPolicies", []), annotated[1])):
+                texts[name] = annotated_yaml(merge_annotated(existing, rules), args, mine)
     else:
-        ingress, egress = build(args)
+        ingress, egress = ours
         files = {"ingress.yaml": ingress, "egress.yaml": egress}
+        if annotated:
+            texts = {"ingress.yaml": annotated_yaml(annotated[0], args), "egress.yaml": annotated_yaml(annotated[1], args)}
     args.out.mkdir(parents=True, exist_ok=True)
     for name, rules in files.items():
         # gcloud refuses an empty file, so an empty list gets a --clear flag instead.
-        body = "\n".join(to_yaml(rules)) if rules else "[]"
+        body = texts[name].rstrip("\n") if name in texts else ("\n".join(to_yaml(rules)) if rules else "[]")
         (args.out / name).write_text(body + "\n", encoding="utf-8", newline="\n")
-        print(f"Wrote {args.out / name}: {len(rules)} rules")
+        extra = ""
+        if annotated and name in texts:
+            extra = f", {count_switch_ons(annotated[0] if name == 'ingress.yaml' else annotated[1])} entries to switch on later"
+        print(f"Wrote {args.out / name}: {len(rules)} rules{extra}")
     if args.merge_with:
         for warning in warnings:
             print(f"Warning: {warning}")
         print(merge_commands(perimeter, has_dry_run, args.out, ingress, egress))
+    elif args.restricted_service:
+        print(EXISTING_NOTE.format(files=" ".join(shell_path(args.out / n) for n in ("ingress.yaml", "egress.yaml"))))
+        print(commands(args, args.out, ingress, egress, restricted))
     else:
         print(commands(args, args.out, ingress, egress))
     return 0
