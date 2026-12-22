@@ -242,7 +242,7 @@ python scripts/render_gcloud.py \
 
 Replace each example with the whole address of your storage credential's and your workspace's service account, copied from Databricks: the part after `@` depends on the region. The script warns about a value that looks like a placeholder, but writes it.
 
-It writes `out/ingress.yaml` and `out/egress.yaml`, and prints the commands to create the perimeter in dry run, update it and enforce it. The commands are for bash; in PowerShell, end each continued line with a backtick instead of a backslash. Add `--help` for all options. [`gcloud/`](../gcloud) has a sample of the output.
+It writes `out/ingress.yaml` and `out/egress.yaml`, and prints the commands to create the perimeter in dry run, update it and enforce it. The commands are for bash; in PowerShell, end each continued line with a backtick instead of a backslash. Add `--help` for all options. `--compute-folder` and `--data-folder` put [whole folders](use-cases.md#whole-folders) in the perimeter. [`gcloud/`](../gcloud) has a sample of the output.
 
 The script covers Databricks' crossings. Add your own people, pipelines and egress to the files by hand. For administrators coming from an access level named `office`, to the projects and APIs they manage:
 

@@ -199,7 +199,7 @@ run "audit_logs_people_and_pipelines" {
   }
 
   assert {
-    condition     = join(" ", local.ingress.enforced["databricks-audit-log-delivery"].projects) == "333333333333"
+    condition     = join(" ", local.ingress.enforced["databricks-audit-log-delivery"].resources) == "projects/333333333333"
     error_message = "Audit log delivery should reach only the projects with the buckets."
   }
   assert {
@@ -278,8 +278,114 @@ run "rule_for_a_staged_project_stays_in_the_dry_run" {
     error_message = "A rule for a project that's only staged belongs in the dry run only."
   }
   assert {
-    condition     = join(" ", local.ingress.enforced["both"].projects) == "333333333333" && join(" ", local.ingress.dry_run["both"].projects) == "333333333333 444444444444"
+    condition     = join(" ", local.ingress.enforced["both"].resources) == "projects/333333333333" && join(" ", local.ingress.dry_run["both"].resources) == "projects/333333333333 projects/444444444444"
     error_message = "The enforced copy of a rule should name only enforced projects."
+  }
+}
+
+run "folders_as_members" {
+  command = plan
+  variables {
+    enforce                 = true
+    compute_project_numbers = []
+    data_project_numbers    = ["333333333333"]
+    compute_folder_numbers  = ["777777777777"]
+    data_folder_numbers     = ["888888888888"]
+    serverless = {
+      folder_scope                        = "all"
+      storage_credential_service_accounts = ["cred@uc-useast4.iam.gserviceaccount.com"]
+    }
+    ingress_rules = {
+      "whole-perimeter" = {
+        identities    = ["group:analysts@example.com"]
+        from_anywhere = true
+        services      = { "storage.googleapis.com" = ["*"] }
+      }
+    }
+  }
+
+  assert {
+    condition     = google_access_context_manager_service_perimeter.this[0].status[0].resources == toset(["folders/777777777777", "folders/888888888888", "projects/333333333333"])
+    error_message = "The perimeter should hold the folders next to the listed project."
+  }
+  assert {
+    condition     = jsonencode(google_access_context_manager_service_perimeter.this[0].status[0]) == jsonencode(google_access_context_manager_service_perimeter.this[0].spec[0])
+    error_message = "With nothing staged, what's enforced must be exactly what was dry run."
+  }
+  assert {
+    condition = (
+      join(" ", local.ingress.enforced["databricks-control-plane"].resources) == "folders/777777777777" &&
+      join(" ", local.ingress.enforced["databricks-control-plane-data"].resources) == "projects/333333333333 folders/888888888888"
+    )
+    error_message = "Each kind of folder should get the rules its kind of project gets."
+  }
+  assert {
+    condition = alltrue([for title in ["databricks-serverless-folder", "whole-perimeter"] :
+      join(" ", local.ingress.enforced[title].resources) == "folders/777777777777 projects/333333333333 folders/888888888888"
+    ])
+    error_message = "A rule for the whole perimeter should cover the folders too."
+  }
+  assert {
+    condition     = contains(keys(local.egress.enforced), "databricks-managed-resources")
+    error_message = "A compute folder holds clusters, so it needs the managed-resources egress rule."
+  }
+}
+
+run "rules_can_name_a_project_in_a_member_folder" {
+  command = plan
+  variables {
+    enforce             = true
+    data_folder_numbers = ["888888888888"]
+    audit_log_delivery  = { project_numbers = ["555555555555"] }
+    staged              = { data_project_numbers = ["444444444444"] }
+    ingress_rules = {
+      "in-the-folder" = {
+        identities      = ["group:analysts@example.com"]
+        from_anywhere   = true
+        project_numbers = ["555555555555", "444444444444"]
+        services        = { "storage.googleapis.com" = ["*"] }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      join(" ", local.ingress.enforced["in-the-folder"].resources) == "projects/555555555555" &&
+      join(" ", local.ingress.dry_run["in-the-folder"].resources) == "projects/555555555555 projects/444444444444"
+    )
+    error_message = "A project the module can't see in a folder is passed on, and a staged one still stays in the dry run."
+  }
+  assert {
+    condition     = contains(keys(local.ingress.enforced), "databricks-audit-log-delivery")
+    error_message = "The audit log bucket's project can be in a member folder."
+  }
+}
+
+run "staged_folder_reaches_only_the_dry_run" {
+  command = plan
+  variables {
+    enforce = true
+    staged  = { compute_folder_numbers = ["777777777777"], data_folder_numbers = ["888888888888"] }
+    ingress_rules = {
+      "in-the-staged-folder" = {
+        identities      = ["group:analysts@example.com"]
+        from_anywhere   = true
+        project_numbers = ["555555555555"]
+        services        = { "storage.googleapis.com" = ["*"] }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      length(setintersection(google_access_context_manager_service_perimeter.this[0].spec[0].resources, ["folders/777777777777", "folders/888888888888"])) == 2 &&
+      length([for r in google_access_context_manager_service_perimeter.this[0].status[0].resources : r if startswith(r, "folders/")]) == 0
+    )
+    error_message = "A staged folder belongs in the dry run only."
+  }
+  assert {
+    condition     = contains(keys(local.ingress.dry_run), "in-the-staged-folder") && !contains(keys(local.ingress.enforced), "in-the-staged-folder")
+    error_message = "A rule for a project in a staged folder belongs in the dry run only."
   }
 }
 
@@ -311,6 +417,41 @@ run "rejects_project_ids" {
   expect_failures = [var.compute_project_numbers]
   variables {
     compute_project_numbers = ["my-project-id"]
+  }
+}
+
+run "rejects_a_folder_with_its_prefix" {
+  command         = plan
+  expect_failures = [var.data_folder_numbers]
+  variables {
+    data_folder_numbers = ["folders/888888888888"]
+  }
+}
+
+run "rejects_a_folder_listed_twice" {
+  command         = plan
+  expect_failures = [var.data_folder_numbers]
+  variables {
+    compute_folder_numbers = ["888888888888"]
+    data_folder_numbers    = ["888888888888"]
+  }
+}
+
+run "rejects_staging_a_folder_that_is_already_in" {
+  command         = plan
+  expect_failures = [var.staged]
+  variables {
+    data_folder_numbers = ["888888888888"]
+    staged              = { compute_folder_numbers = ["888888888888"] }
+  }
+}
+
+run "rejects_an_empty_perimeter" {
+  command         = plan
+  expect_failures = [var.data_project_numbers]
+  variables {
+    compute_project_numbers = []
+    data_project_numbers    = []
   }
 }
 
@@ -575,6 +716,44 @@ run "accepts_every_kind_of_identity" {
         services      = { "storage.googleapis.com" = ["*"] }
       }
     }
+  }
+}
+
+run "accepts_service_agents_in_an_egress_rule" {
+  command = plan
+  variables {
+    egress_rules = {
+      keys = {
+        identities      = ["principalSet://cloudresourcemanager.googleapis.com/projects/222222222222/type/ServiceAgent"]
+        project_numbers = ["555555555555"]
+        services        = { "cloudkms.googleapis.com" = ["*"] }
+      }
+    }
+  }
+}
+
+run "a_named_rule_can_be_tried_in_place_of_a_broad_one" {
+  command = plan
+  variables {
+    enforce = true
+    staged  = { remove_rules = ["keys"] }
+    egress_rules = {
+      keys = {
+        identity_type   = "ANY_IDENTITY"
+        project_numbers = ["555555555555"]
+        services        = { "cloudkms.googleapis.com" = ["*"] }
+      }
+      keys-named = {
+        identities      = ["principalSet://cloudresourcemanager.googleapis.com/projects/222222222222/type/ServiceAgent"]
+        project_numbers = ["555555555555"]
+        services        = { "cloudkms.googleapis.com" = ["*"] }
+      }
+    }
+  }
+
+  assert {
+    condition     = contains(keys(local.egress.enforced), "keys") && !contains(keys(local.egress.dry_run), "keys") && contains(keys(local.egress.dry_run), "keys-named")
+    error_message = "The dry run should show who the named rule misses, while the broad rule stays enforced."
   }
 }
 

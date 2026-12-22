@@ -47,6 +47,7 @@ Protecting Cloud Logging, Resource Manager and Service Usage affects people as w
 | Each workspace's project | `compute_project_numbers` | |
 | Project with the workspace buckets, if different | `compute_project_numbers` | |
 | Data lake and BigQuery projects | `data_project_numbers` | |
+| Whole folders of either kind, if you use them | `compute_folder_numbers`, `data_folder_numbers`. [Read this first](use-cases.md#whole-folders) | |
 | Terraform state project | `excluded_project_numbers` | |
 | Admin project for logs and alerts | `admin_project_id` (the ID) | |
 
@@ -58,7 +59,7 @@ gcloud projects describe PROJECT_ID --format='value(projectNumber)'
 
 - **Shared VPC:** put the host project in the same perimeter as its service projects. Google warns that requests can [fail otherwise](https://cloud.google.com/vpc-service-controls/docs/troubleshooting).
 - **This template's perimeter holds whole projects.** Everything else in these projects is affected too. Look for other workloads in them now.
-- **Never include the project with your Terraform state.** If the perimeter blocks the state bucket, Terraform can't undo it. `excluded_project_numbers` makes the plan fail if someone tries.
+- **Never include the project with your Terraform state.** If the perimeter blocks the state bucket, Terraform can't undo it. `excluded_project_numbers` makes the plan fail if someone lists it. It can't see inside a [folder](use-cases.md#whole-folders), so check that yourself.
 - **Keep the admin project outside.** People who are locked out need to read the denial log.
 
 ### Databricks
@@ -143,7 +144,7 @@ for n in 111111111111 222222222222 333333333333; do
 done
 ```
 
-`servicePerimeter` is the enforced perimeter, `servicePerimeterDryRun` the dry run's, and `restrictedResource` the project or folder that puts yours in it. If `gcloud` doesn't know the command, run `gcloud components update`.
+`SERVICE_PERIMETER` is the enforced perimeter, `SERVICE_PERIMETER_DRY_RUN` the dry run's, and `RESTRICTED_RESOURCE` the project or folder that puts yours in it. If `gcloud` doesn't know the command, run `gcloud components update`.
 
 If a perimeter already holds your projects, [add the rules to it](shared-perimeter.md) instead of creating a second one. Google refuses a second perimeter for a project that's listed by name. For a project that's in through a folder, it doesn't: [the project's own listing wins](https://docs.cloud.google.com/vpc-service-controls/docs/folder-membership), so enforcing this template would take the project out of the other team's perimeter.
 

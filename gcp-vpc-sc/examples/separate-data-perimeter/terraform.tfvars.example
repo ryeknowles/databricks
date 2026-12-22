@@ -7,6 +7,14 @@ workspace_project_numbers = ["222222222222"]
 data_project_numbers      = ["333333333333"]
 data_services             = ["storage.googleapis.com", "bigquery.googleapis.com"]
 
+# Leave this out if BigQuery jobs run in a data project, which is simpler and
+# keeps the data in its perimeter. docs/use-cases.md#bigquery-with-two-perimeters
+#
+# bigquery_jobs = {
+#   project_numbers = ["222222222222"]
+#   identities      = ["serviceAccount:bigquery-federation@my-data-project.iam.gserviceaccount.com"]
+# }
+
 serverless = {
   folder_scope = "all"
   storage_credential_service_accounts = [

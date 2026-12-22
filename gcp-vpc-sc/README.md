@@ -63,6 +63,7 @@ Each has a ready-made block for `terraform.tfvars`.
 | [BigQuery federation](docs/use-cases.md#bigquery-federation) | [`bigquery-federation.tfvars`](template/use-cases/bigquery-federation.tfvars) |
 | [Customer-managed keys in another project](docs/use-cases.md#customer-managed-keys-in-another-project) | [`cmek-in-another-project.tfvars`](template/use-cases/cmek-in-another-project.tfvars) |
 | [Audit log delivery](docs/use-cases.md#audit-log-delivery) | [`audit-log-delivery.tfvars`](template/use-cases/audit-log-delivery.tfvars) |
+| [Whole folders](docs/use-cases.md#whole-folders) | [`whole-folders.tfvars`](template/use-cases/whole-folders.tfvars) |
 | [People and pipelines](docs/use-cases.md#people-and-pipelines) | [`people-and-pipelines.tfvars`](template/use-cases/people-and-pipelines.tfvars) |
 | [BI tools and Cloud Fetch](docs/use-cases.md#bi-tools-and-cloud-fetch) | [`bi-tools-cloud-fetch.tfvars`](template/use-cases/bi-tools-cloud-fetch.tfvars) |
 | [Creating workspaces inside the perimeter](docs/use-cases.md#creating-workspaces-inside-the-perimeter) | [`create-workspaces.tfvars`](template/use-cases/create-workspaces.tfvars) |

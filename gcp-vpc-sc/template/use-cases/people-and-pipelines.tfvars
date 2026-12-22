@@ -25,9 +25,24 @@ ingress_rules = {
     }
   }
 
+  # From anywhere, so it names what the pipeline manages and leaves out data:
+  # no BigQuery, and buckets but not the objects in them.
   "terraform-pipeline" = {
     identities    = ["serviceAccount:terraform@my-cicd.iam.gserviceaccount.com"]
     from_anywhere = true
-    services      = { "*" = ["*"] }
+    services = {
+      "cloudresourcemanager.googleapis.com" = ["*"]
+      "compute.googleapis.com"              = ["*"]
+      "iam.googleapis.com"                  = ["*"]
+      "serviceusage.googleapis.com"         = ["*"]
+      "storage.googleapis.com" = [
+        "google.storage.buckets.create",
+        "google.storage.buckets.get",
+        "google.storage.buckets.getIamPolicy",
+        "google.storage.buckets.list",
+        "google.storage.buckets.setIamPolicy",
+        "google.storage.buckets.update",
+      ]
+    }
   }
 }

@@ -39,7 +39,7 @@ resource "google_access_context_manager_service_perimeter_dry_run_ingress_policy
   }
 
   ingress_to {
-    resources = [for n in each.value.projects : "projects/${n}"]
+    resources = each.value.resources
     dynamic "operations" {
       for_each = each.value.services
       content {
@@ -82,7 +82,7 @@ resource "google_access_context_manager_service_perimeter_ingress_policy" "this"
   }
 
   ingress_to {
-    resources = [for n in each.value.projects : "projects/${n}"]
+    resources = each.value.resources
     dynamic "operations" {
       for_each = each.value.services
       content {
@@ -117,7 +117,7 @@ resource "google_access_context_manager_service_perimeter_dry_run_egress_policy"
   }
 
   egress_to {
-    resources = [for n in each.value.projects : "projects/${n}"]
+    resources = each.value.resources
     dynamic "operations" {
       for_each = each.value.services
       content {
@@ -145,7 +145,7 @@ resource "google_access_context_manager_service_perimeter_egress_policy" "this" 
   }
 
   egress_to {
-    resources = [for n in each.value.projects : "projects/${n}"]
+    resources = each.value.resources
     dynamic "operations" {
       for_each = each.value.services
       content {

@@ -21,6 +21,14 @@ run "plans_in_dry_run" {
     condition     = alltrue([for p in output.ingress_policies : length(p.ingressFrom.sources) > 0])
     error_message = "Every ingress rule needs a source."
   }
+  # A stolen key works from anywhere, so a rule for callers from anywhere mustn't reach data.
+  assert {
+    condition = alltrue(flatten([for p in output.ingress_policies : [for o in p.ingressTo.operations :
+      !contains(["*", "bigquery.googleapis.com"], o.serviceName) &&
+      (o.serviceName != "storage.googleapis.com" || alltrue([for m in o.methodSelectors : startswith(m.method, "google.storage.buckets.")]))
+    ] if contains([for s in p.ingressFrom.sources : try(s.accessLevel, "")], "*")]))
+    error_message = "An example rule admits a caller from anywhere to every API, or to data."
+  }
 }
 
 run "plans_enforced" {

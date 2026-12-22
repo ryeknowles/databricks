@@ -56,6 +56,18 @@ CASES = {
         },
         "--region us-west4 --compute-project 111 --no-classic --serverless-folder all --any-serverless-identity",
     ),
+    "folders": (
+        {
+            "regions": ["us-central1"],
+            "compute_project_numbers": ["111"],
+            "compute_folder_numbers": ["777"],
+            "data_folder_numbers": ["888", "889"],
+            "serverless": {"folder_scope": "all", "storage_credential_service_accounts": [CREDENTIAL]},
+            "audit_log_delivery": {"project_numbers": ["444"]},
+        },
+        "--region us-central1 --compute-project 111 --compute-folder 777 --data-folder 888 --data-folder 889 "
+        f"--serverless-folder all --serverless-identity serviceAccount:{CREDENTIAL} --audit-log-project 444",
+    ),
     "data_only": (
         {"regions": ["me-central2"], "data_project_numbers": ["333"]},
         "--region me-central2 --data-project 333",

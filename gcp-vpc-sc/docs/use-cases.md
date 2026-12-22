@@ -8,6 +8,7 @@ Each section says when to use it, what to add to `terraform.tfvars`, and what to
 | [Classic and serverless](#classic-and-serverless) | [BigQuery federation](#bigquery-federation) | [BI tools and Cloud Fetch](#bi-tools-and-cloud-fetch) |
 | [Serverless only](#serverless-only) | [Customer-managed keys in another project](#customer-managed-keys-in-another-project) | [Creating workspaces inside the perimeter](#creating-workspaces-inside-the-perimeter) |
 | [Serverless through a dedicated endpoint](#serverless-through-a-dedicated-endpoint) | [Audit log delivery](#audit-log-delivery) | [Sharing data with other organizations](#sharing-data-with-other-organizations) |
+| | [Whole folders](#whole-folders) | |
 | | [Projects in an Assured Workloads folder](#projects-in-an-assured-workloads-folder) | |
 
 ## Classic compute only
@@ -81,6 +82,27 @@ If another team owns the data perimeter, send them the `data` part of the exampl
 
 **Check:** read from a cluster and from serverless. They use different rules.
 
+### BigQuery with two perimeters
+
+A BigQuery query runs as a **job** in one project, which needn't be the project that holds the tables. Google [requires](https://docs.cloud.google.com/vpc-service-controls/docs/supported-products#table_bigquery) the job's project to be inside the data perimeter, or allowed by an egress rule of that perimeter. The ingress rule for your clusters isn't enough.
+
+| The job runs in | What it needs |
+|---|---|
+| **A data project** (recommended) | Nothing more. The rules above cover it, and the data stays in its perimeter |
+| A project of the compute perimeter, such as the workspace project | `bigquery_jobs` in the example. It adds an egress rule to the **data** perimeter, for the projects and accounts you name. BigQuery can keep query results and temporary tables in the job's project, so data leaves its perimeter |
+
+So first look at where your jobs run. The setting is in a different place for each way of querying, and the default is often the wrong project here:
+
+| You query with | Job project | If you don't set it |
+|---|---|---|
+| Lakehouse Federation | **Project ID** on the [connection](https://docs.databricks.com/gcp/en/query-federation/bigquery). The project with the tables is a separate setting, on the catalog | The project of the connection's service account |
+| The Spark connector | The [`parentProject`](https://docs.databricks.com/gcp/en/archive/connectors/bigquery) option | The project of the service account your workspace uses, so the compute perimeter |
+| BigQuery client libraries | The client's project | The project of the caller's credentials |
+
+The account needs the BigQuery User role in the job's project.
+
+**Check:** run a query, then find the job in the BigQuery console's job history of the project you expect. This section is from Google's and Databricks' documentation, and [hasn't been tested live](../TESTING.md#not-tested-live).
+
 ## BigQuery federation
 
 **When:** you query BigQuery tables through Lakehouse Federation.
@@ -96,7 +118,7 @@ If another team owns the data perimeter, send them the `data` part of the exampl
 
 **Watch for:**
 
-- The BigQuery **job** must run in a project inside the perimeter, or one an egress rule allows. The job runs in the connection's project, so check that too.
+- The BigQuery **job** must run in a project inside the perimeter, or one an egress rule allows. The job runs in the connection's project, so check that too. With a separate data perimeter, [that decides which rules you need](#bigquery-with-two-perimeters).
 - Public datasets such as `bigquery-public-data` are outside. Clusters need an egress rule for them.
 - BigQuery [Standard edition can't read data in a perimeter](https://cloud.google.com/vpc-service-controls/docs/supported-products#table_bigquery).
 
@@ -106,7 +128,13 @@ If another team owns the data perimeter, send them the `data` part of the exampl
 
 **Add:** [`use-cases/cmek-in-another-project.tfvars`](../template/use-cases/cmek-in-another-project.tfvars)
 
-The rule starts with `ANY_IDENTITY`, because the calls can come from Google's service agents as well as Databricks. It's limited to one project and one API. When the dry-run log shows the callers, name them instead.
+The rule starts with `ANY_IDENTITY`, limited to one project and one API, because a caller you miss means buckets or disks that can't be read. The callers are typically Google's own service agents: Cloud Storage's [encrypts and decrypts](https://docs.cloud.google.com/storage/docs/encryption/customer-managed-keys) the objects in your buckets. Since December 2026, one entry can name every service agent of a project:
+
+```hcl
+identities = ["principalSet://cloudresourcemanager.googleapis.com/projects/222222222222/type/ServiceAgent"]
+```
+
+Use the number of the project with the encrypted buckets or disks, not the key's. [Try it in the dry run first](operate.md#name-the-callers-of-a-broad-rule), which shows any caller it misses. We haven't tested it live.
 
 If the key project can be inside the perimeter, you don't need the rule.
 
@@ -122,11 +150,57 @@ The rule admits one identity, `log-delivery@databricks-prod-master.iam.gservicea
 
 **Check:** new files arrive in the bucket. Delivery [begins up to an hour](https://docs.databricks.com/gcp/en/admin/account-settings/audit-log-delivery) after you set it up, and events typically arrive within an hour after that.
 
+## Whole folders
+
+**When:** your Databricks or data projects have folders of their own, and projects come and go there.
+
+**Add:** [`use-cases/whole-folders.tfvars`](../template/use-cases/whole-folders.tfvars)
+
+A perimeter can hold [folders](https://docs.cloud.google.com/vpc-service-controls/docs/folder-membership) since September 2026. Every project in the folder is then a member, in subfolders too, and gets the same rules as a listed project. You can use folders and listed projects together. The trade-offs:
+
+| | Projects listed one by one | A folder |
+|---|---|---|
+| A new project | Outside until someone adds it, and it can be [staged](operate.md#add-a-project) first | In the perimeter as soon as it's created there or moved in. If the folder is enforced, so is the project, with no dry run |
+| A project leaves | Someone changes the perimeter, and the [change alert](operate.md#alerts) says so | Moving the project out is enough. That isn't a perimeter change, so no alert fires. It takes the [Project Mover](https://docs.cloud.google.com/resource-manager/docs/moving-projects-folders) role on both folders, so check who has it |
+| `excluded_project_numbers` | The plan fails if one is listed | **Not checked.** Terraform can't see what's in the folder |
+
+**Before you add one:**
+
+1. List every project in it, subfolders included. This needs the Cloud Asset API, turned on in the project `gcloud` uses:
+
+   ```bash
+   gcloud asset search-all-resources --scope=folders/FOLDER_NUMBER \
+     --asset-types=cloudresourcemanager.googleapis.com/Project --query='state:ACTIVE' \
+     --format='value(additionalAttributes.projectId, project)'
+   ```
+
+   Make sure the Terraform state project and the admin project **aren't** there. If one is, move it out first, or list projects instead. Look for other teams' projects too.
+2. [Look up](plan.md#3-get-access) which perimeter each project is in now. The closest one wins: a project that another perimeter lists by name stays in that one.
+3. Stage it, as you would a project. Every project in the folder is then in the dry run only:
+
+   ```hcl
+   staged = {
+     data_folder_numbers = ["888888888888"]
+   }
+   ```
+
+**Going from listed projects to their folder:** add the folder and keep the projects listed. If you're moving projects into the folder, Google says to keep them listed until the move has reached all its systems, which usually takes minutes. Then remove them from the list.
+
+**Rules:** one without `project_numbers` covers the whole perimeter, folders included. You can also name a project that's in a member folder, but the plan can't tell whether it really is.
+
+**Check:** look up a project in the folder. `RESTRICTED_RESOURCE`, or `RESTRICTED_RESOURCE_DRY_RUN` before you enforce, should show the folder:
+
+```bash
+gcloud access-context-manager lookup-configured-perimeter --resource=projects/PROJECT_NUMBER
+```
+
+If your access policy is scoped to a folder, it can only hold that folder and what's below it. Folders as members come from Google's documentation, and [haven't been tested live here](../TESTING.md#not-tested-live).
+
 ## Projects in an Assured Workloads folder
 
 **When:** your Databricks projects sit in an [Assured Workloads](https://cloud.google.com/assured-workloads/docs/overview) folder, for example one with a US data boundary.
 
-The folder sets organization policies on everything in it, such as the locations and APIs that can be used. It doesn't create a perimeter. For FedRAMP High and IL4, Google [recommends](https://cloud.google.com/assured-workloads/docs/configure-vpc-sc) a VPC Service Controls perimeter around the regulated environment. This module puts projects in the perimeter, so list the folder's projects in `compute_project_numbers` and `data_project_numbers` as usual. VPC Service Controls can also [hold folders as members](https://cloud.google.com/vpc-service-controls/docs/release-notes), which this module doesn't do.
+The folder sets organization policies on everything in it, such as the locations and APIs that can be used. It doesn't create a perimeter. For FedRAMP High and IL4, Google [recommends](https://cloud.google.com/assured-workloads/docs/configure-vpc-sc) a VPC Service Controls perimeter around the regulated environment. List the folder's projects in `compute_project_numbers` and `data_project_numbers` as usual, which is what was tested here, or put [the whole folder](#whole-folders) in the perimeter.
 
 **Add:** nothing specific to Assured Workloads. Check these instead:
 
@@ -156,8 +230,22 @@ The folder sets organization policies on everything in it, such as the locations
 |---|---|---|
 | Administrators on the office network or VPN | Access level with the public egress addresses, plus a group | Both who and where are checked |
 | People or tools in another VPC, or on-premises through Interconnect or VPN into one | `source_projects` with that VPC's project | Google sees the VPC, not a public address. A plain range such as `10.0.0.0/8` in an access level doesn't match: private IPv4 ranges [need the VPC network named too](https://cloud.google.com/access-context-manager/docs/create-basic-access-level), which this module doesn't build, so it rejects them |
-| CI/CD on hosted runners | The pipeline's service account, `from_anywhere = true` | The addresses change. This relies on the identity alone, so use keyless sign-in, and set `services` to the APIs the pipeline calls: `{"*" = ["*"]}` would admit every API for that identity from anywhere |
+| CI/CD on hosted runners | The pipeline's service account, `from_anywhere = true` | The addresses change. This relies on the identity alone, so use keyless sign-in, and name [only the APIs the pipeline manages](#what-a-pipeline-needs) |
 | CI/CD on your own runners | Access level or `source_projects` | Tighter than the row above |
+
+### What a pipeline needs
+
+With `from_anywhere = true`, a leaked credential works from any network, so the rule's services are the limit. The example covers projects, networks, VMs, IAM, turning on APIs, and creating and configuring buckets. It leaves out reading data: BigQuery, and the objects in buckets. Add these only if your pipeline does them:
+
+| The pipeline | Add |
+|---|---|
+| Deletes buckets | `google.storage.buckets.delete` and `google.storage.objects.list`. Terraform lists a bucket's objects before it deletes the bucket |
+| Uploads files to buckets in the perimeter | `google.storage.objects.create` |
+| Manages encryption keys in the perimeter | `"cloudkms.googleapis.com" = ["*"]` |
+| Manages log sinks or buckets | `"logging.googleapis.com" = ["*"]`. This also lets it read the logs |
+| Manages BigQuery datasets or tables | `"bigquery.googleapis.com" = ["*"]`. This also lets it read the data, so prefer runners with a fixed address for this one |
+
+The list lowers the risk and doesn't remove it: whoever can create VMs in the perimeter can run them as an account that reads the data. Runners with a fixed address, and an access level, close that gap. A narrower list can break a pipeline that did more, so [try it in the dry run](operate.md#name-the-callers-of-a-broad-rule) if the pipeline is already admitted.
 
 **Check:** each person opens a bucket in the console from where they normally work. Run the pipeline end to end.
 
@@ -177,6 +265,8 @@ For results over 1 MB, [the ODBC and JDBC drivers download files straight from t
 **Add:** [`use-cases/bi-tools-cloud-fetch.tfvars`](../template/use-cases/bi-tools-cloud-fetch.tfvars)
 
 The rule allows `ANY_IDENTITY`, because Google doesn't support the narrower identity types [for signed URLs](https://cloud.google.com/vpc-service-controls/docs/supported-products#table_storage). What limits it is the source network, the single project, and the single read method.
+
+You can probably name one account instead. Google checks [the account that signed the URL](https://cloud.google.com/vpc-service-controls/docs/supported-products#table_storage), not the person downloading. Databricks' pages don't say which account that is, so [let the dry run show you](operate.md#name-the-callers-of-a-broad-rule). We haven't tested it live.
 
 **Or turn it off** in the client, with `EnableQueryResultDownload=0`. Results then come through Databricks, more slowly, and you need no rule. This is the better choice for laptops on changing networks.
 

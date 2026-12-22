@@ -183,6 +183,19 @@ class RenderGcloud(unittest.TestCase):
         self.assertIn("each project once", self.rejected(base + "--compute-project 1 --data-project 1"))
         self.assertIn("where serverless compute connects from", self.rejected(base + "--compute-project 1 --any-serverless-identity"))
         self.assertIn("needs a prefix", self.rejected(base + "--compute-project 1 --serverless-folder all --serverless-identity a@example.com"))
+        self.assertIn("not a folder number", self.rejected(base + "--data-folder folders/7"))
+        self.assertIn("each folder once", self.rejected(base + "--compute-folder 7 --data-folder 7"))
+        self.assertIn("one of the perimeter's projects", self.rejected(base + "--compute-project 1 --audit-log-project 5"))
+
+    def test_folders_are_members(self):
+        args = render_gcloud.parse_args("--region us-central1 --compute-folder 7 --data-project 3 --data-folder 8 --audit-log-project 5".split())
+        ingress, egress = render_gcloud.build(args)
+        targets = {r["title"]: r["ingressTo"]["resources"] for r in ingress}
+        self.assertEqual(targets["databricks-control-plane"], ["folders/7"])
+        self.assertEqual(targets["databricks-control-plane-data"], ["projects/3", "folders/8"])
+        self.assertEqual(targets["databricks-audit-log-delivery"], ["projects/5"])
+        self.assertEqual([r["title"] for r in egress], ["databricks-managed-resources"])
+        self.assertIn("--perimeter-resources=folders/7,projects/3,folders/8", render_gcloud.commands(args, Path("out"), ingress, egress))
 
     def test_printed_paths_work_in_bash(self):
         args = render_gcloud.parse_args("--region us-central1 --compute-project 1".split())
@@ -273,6 +286,11 @@ class MergeWithExistingPerimeter(unittest.TestCase):
         self.assertIn("The perimeter also holds folders/7", out)
         self.assertIn("lookup-configured-perimeter", out)
         self.assertNotIn("--add-resources=projects/3", out)
+
+    def test_folder_that_the_perimeter_lacks(self):
+        out, _ = self.render(self.perimeter(resources=["projects/1", "projects/3"]), self.FLAGS + " --data-folder 8")
+        self.assertIn("Not listed in the perimeter's resources: folders/8. Agree with the owner", out)
+        self.assertIn("--add-resources=folders/8", out)
 
     def test_empty_list_is_cleared_not_set(self):
         # gcloud refuses an empty rule file.
@@ -452,6 +470,7 @@ class AnnotatedRules(unittest.TestCase):
                           "--serverless-identity user:a@example.com --serverless-psc-endpoint projects/p/global/forwardingRules/r "
                           "--audit-log-project 333 --workspace-creation --bigquery-federation"),
         "serverless_only": "--region us-west4 --compute-project 111 --no-classic --serverless-folder all --any-serverless-identity",
+        "folders": "--region us-central1 --compute-folder 777 --data-folder 888 --label 888=finance",
         "nothing_restricted": "--region us-east4 --compute-project 111 --restricted-service pubsub.googleapis.com",
     }
 
@@ -462,6 +481,14 @@ class AnnotatedRules(unittest.TestCase):
         annotated = render_gcloud.build_annotated(args, restricted)
         texts = [render_gcloud.annotated_yaml(rules, args) for rules in annotated]
         return args, plain, annotated, texts
+
+    def test_your_folders_are_named(self):
+        args = render_gcloud.parse_args(["--region", "us-central1", "--compute-folder", "777", "--data-folder", "888", "--data-folder", "889", "--annotate", "--label", "888=finance"])
+        text = render_gcloud.annotated_yaml(render_gcloud.build_annotated(args, set(render_gcloud.SERVICES))[0], args)
+        self.assertIn('"folders/777"  # your folder of projects where Databricks runs (--compute-folder)', text)
+        self.assertIn('"folders/888"  # finance', text)
+        self.assertIn('"folders/889"  # your folder of data projects (--data-folder)', text)
+        self.assertEqual(args.used_labels, {"888"})
 
     def test_comments_dont_change_the_rules(self):
         # The annotated files apply exactly the rules build() returns, which the Terraform test checks.

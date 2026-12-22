@@ -10,6 +10,7 @@ Keeping the perimeter correct after launch. Most problems later come from change
 | Create a storage credential | Add it to `serverless.storage_credential_service_accounts` before anyone uses it |
 | Delete a storage credential, a workspace, or any user, group or service account the rules name | Take it out of the rules and apply **first**, then delete it. A rule that names a deleted account [can block every change to the perimeter](deploy.md#if-the-perimeter-names-a-deleted-account), including a rollback. Databricks owns the accounts of its credentials and workspaces, so assume they're deleted too |
 | Add a data project | [Stage it](#add-a-project) |
+| Move a project in or out of a folder that's in the perimeter | Treat it as a perimeter change: [the move adds or removes the protection](use-cases.md#whole-folders), without an alert |
 | Open an office, or change VPN provider | Add the new address to the access level first, remove the old one after the move |
 | Turn on a Databricks feature | Try it in a dev perimeter, and read the log |
 | Get a `request refused` alert | [Read the reason](troubleshooting.md#read-the-reason), and decide whether the caller should have access |
@@ -36,6 +37,8 @@ Apply, exercise it, and read the dry-run log. When it's clean, move the number t
 
 You can add rules for the project at the same time. While it's only staged, they reach only the dry run.
 
+A project created in, or moved into, a [folder that's in the perimeter](use-cases.md#whole-folders) skips all this: it's a member at once. To try such a project first, create it in another folder, stage it, and move it in when the log is clean.
+
 ### Protect another API
 
 ```hcl
@@ -57,6 +60,35 @@ staged = {
   remove_rules = ["analysts-from-corporate-vpc"]
 }
 ```
+
+### Name the callers of a broad rule
+
+Some rules start broad because you can't know the callers in advance: `ANY_IDENTITY` for [keys](use-cases.md#customer-managed-keys-in-another-project) and [Cloud Fetch](use-cases.md#bi-tools-and-cloud-fetch), or a pipeline with every API. The dry run can tell you who they are while the broad rule keeps everything working:
+
+1. Take the broad rule out of the dry run only, and apply. Nothing is blocked:
+
+   ```hcl
+   staged = {
+     remove_rules = ["customer-managed-keys"]
+   }
+   ```
+
+2. Use what the rule is for: start a cluster and write a table, open a result of more than 1 MB in the BI tool, or run the pipeline. Then [read the dry-run log](deploy.md#3-read-the-dry-run-log). Each denial names a caller, the API and the method.
+
+   **If nothing shows up, stop and keep the broad rule.** It means the dry run can't tell you, not that nobody needs the rule. The same goes for callers whose name Google redacted.
+3. Add a second rule with those callers and the same projects and APIs, leave `staged` as it is, and apply:
+
+   ```hcl
+   "customer-managed-keys-named" = {
+     identities      = ["principalSet://cloudresourcemanager.googleapis.com/projects/222222222222/type/ServiceAgent"]
+     project_numbers = ["555555555555"]
+     services        = { "cloudkms.googleapis.com" = ["*"] }
+   }
+   ```
+
+4. Do the same things again. When they no longer show up in the log, and nothing new has for a few days, delete the broad rule, empty `staged`, and apply.
+
+If you have a dev perimeter, enforce the change there first.
 
 ## Alerts
 

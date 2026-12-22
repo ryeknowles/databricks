@@ -65,17 +65,26 @@ locals {
 
   data_services = concat(["storage.googleapis.com"], var.bigquery_federation ? ["bigquery.googleapis.com"] : [])
 
+  staged_projects = concat(var.staged.compute_project_numbers, var.staged.data_project_numbers)
+
+  # Members and rule targets are full names, projects/N or folders/N.
   configs = {
     enforced = {
-      compute  = var.compute_project_numbers
-      data     = var.data_project_numbers
+      compute  = concat([for n in var.compute_project_numbers : "projects/${n}"], [for n in var.compute_folder_numbers : "folders/${n}"])
+      data     = concat([for n in var.data_project_numbers : "projects/${n}"], [for n in var.data_folder_numbers : "folders/${n}"])
       services = local.restricted_services
       remove   = []
       vpc      = var.vpc_accessible_services
     }
     dry_run = {
-      compute  = concat(var.compute_project_numbers, var.staged.compute_project_numbers)
-      data     = concat(var.data_project_numbers, var.staged.data_project_numbers)
+      compute = concat(
+        [for n in concat(var.compute_project_numbers, var.staged.compute_project_numbers) : "projects/${n}"],
+        [for n in concat(var.compute_folder_numbers, var.staged.compute_folder_numbers) : "folders/${n}"],
+      )
+      data = concat(
+        [for n in concat(var.data_project_numbers, var.staged.data_project_numbers) : "projects/${n}"],
+        [for n in concat(var.data_folder_numbers, var.staged.data_folder_numbers) : "folders/${n}"],
+      )
       services = distinct(concat(local.restricted_services, var.staged.restricted_services))
       remove   = var.staged.remove_rules
       vpc      = var.staged.vpc_accessible_services != null ? var.staged.vpc_accessible_services : var.vpc_accessible_services
@@ -83,42 +92,42 @@ locals {
   }
 
   # Every rule has the same shape, whoever wrote it. The filters below drop
-  # rules that have no projects or no protected services to apply to.
+  # rules that have no projects or folders, or no protected services, to apply to.
   databricks_ingress = {
     for config, c in local.configs : config => {
       "databricks-control-plane" = {
         identities    = []
         identity_type = "ANY_IDENTITY"
         sources       = [for n in distinct(concat(local.control_plane_projects, local.unity_catalog_projects, local.creation_projects)) : { kind = "resource", name = "projects/${n}" }]
-        projects      = c.compute
+        resources     = c.compute
         services      = { for s in local.control_plane_services : s => ["*"] if contains(c.services, s) }
       }
       "databricks-control-plane-data" = {
         identities    = []
         identity_type = "ANY_IDENTITY"
         sources       = [for n in distinct(concat(local.control_plane_projects, local.unity_catalog_projects)) : { kind = "resource", name = "projects/${n}" }]
-        projects      = c.data
+        resources     = c.data
         services      = { for s in local.data_services : s => ["*"] if contains(c.services, s) }
       }
       "databricks-serverless-folder" = {
         identities    = local.serverless_identities
         identity_type = length(local.serverless_identities) == 0 ? "ANY_IDENTITY" : null
         sources       = [for f in local.serverless_folders : { kind = "resource", name = "folders/${f}" }]
-        projects      = length(local.serverless_folders) == 0 ? [] : concat(c.compute, c.data)
+        resources     = length(local.serverless_folders) == 0 ? [] : concat(c.compute, c.data)
         services      = { for s in local.data_services : s => ["*"] if contains(c.services, s) }
       }
       "databricks-serverless-psc-endpoint" = {
         identities    = local.serverless_identities
         identity_type = length(local.serverless_identities) == 0 ? "ANY_IDENTITY" : null
         sources       = [for e in local.serverless_psc_endpoints : { kind = "psc_endpoint", name = e }]
-        projects      = length(local.serverless_psc_endpoints) == 0 ? [] : concat(c.compute, c.data)
+        resources     = length(local.serverless_psc_endpoints) == 0 ? [] : concat(c.compute, c.data)
         services      = { for s in local.data_services : s => ["*"] if contains(c.services, s) }
       }
       "databricks-audit-log-delivery" = {
         identities    = [local.catalog.audit_log_delivery_identity]
         identity_type = null
         sources       = [for n in local.audit_log_projects : { kind = "resource", name = "projects/${n}" }]
-        projects      = var.audit_log_delivery == null ? [] : var.audit_log_delivery.project_numbers
+        resources     = var.audit_log_delivery == null ? [] : [for n in var.audit_log_delivery.project_numbers : "projects/${n}"]
         services      = { "storage.googleapis.com" = ["*"] }
       }
     }
@@ -137,9 +146,14 @@ locals {
           [for e in r.source_psc_endpoints : { kind = "psc_endpoint", name = local.psc_names[e] }],
         )
         # A project that's only staged isn't in the enforced configuration yet,
-        # so a rule that names it stays in the dry run too.
-        projects = length(r.project_numbers) == 0 ? concat(c.compute, c.data) : [
-          for n in r.project_numbers : n if var.existing_perimeter != null || contains(concat(c.compute, c.data), n)
+        # so a rule that names it stays in the dry run too. A project that isn't
+        # listed can be in a member folder, which the module can't see into.
+        resources = length(r.project_numbers) == 0 ? concat(c.compute, c.data) : [
+          for n in r.project_numbers : "projects/${n}" if(
+            var.existing_perimeter != null ||
+            contains(concat(c.compute, c.data), "projects/${n}") ||
+            (anytrue([for m in concat(c.compute, c.data) : startswith(m, "folders/")]) && !contains(local.staged_projects, n))
+          )
         ]
         services = { for s, methods in r.services : s => methods if s == "*" || contains(c.services, s) }
       }
@@ -149,7 +163,7 @@ locals {
   ingress = {
     for config, c in local.configs : config => {
       for title, r in merge(local.databricks_ingress[config], local.custom_ingress[config]) : title => r
-      if length(r.projects) > 0 && length(r.services) > 0 && !contains(c.remove, title)
+      if length(r.resources) > 0 && length(r.services) > 0 && !contains(c.remove, title)
     }
   }
 
@@ -158,7 +172,7 @@ locals {
       "databricks-managed-resources" = {
         identities    = []
         identity_type = "ANY_IDENTITY"
-        projects      = length(c.compute) > 0 && var.classic_compute.enabled ? distinct(concat(local.asset_projects, local.control_plane_projects)) : []
+        resources     = length(c.compute) > 0 && var.classic_compute.enabled ? [for n in distinct(concat(local.asset_projects, local.control_plane_projects)) : "projects/${n}"] : []
         services = { for s, methods in {
           "storage.googleapis.com" = ["*"]
           "compute.googleapis.com" = ["InstancesService.BulkInsert"]
@@ -167,7 +181,7 @@ locals {
       "databricks-system-tables" = {
         identities    = []
         identity_type = "ANY_IDENTITY"
-        projects      = length(c.compute) > 0 && var.classic_compute.system_tables_egress ? local.system_tables_projects : []
+        resources     = length(c.compute) > 0 && var.classic_compute.system_tables_egress ? [for n in local.system_tables_projects : "projects/${n}"] : []
         services      = { "storage.googleapis.com" = ["*"] }
       }
     }
@@ -178,7 +192,7 @@ locals {
       for title, r in var.egress_rules : title => {
         identities    = r.identities
         identity_type = r.identity_type
-        projects      = r.project_numbers
+        resources     = [for n in r.project_numbers : "projects/${n}"]
         services      = { for s, methods in r.services : s => methods if s == "*" || contains(c.services, s) }
       }
     }
@@ -187,7 +201,7 @@ locals {
   egress = {
     for config, c in local.configs : config => {
       for title, r in merge(local.databricks_egress[config], local.custom_egress[config]) : title => r
-      if length(r.projects) > 0 && length(r.services) > 0 && !contains(c.remove, title)
+      if length(r.resources) > 0 && length(r.services) > 0 && !contains(c.remove, title)
     }
   }
 

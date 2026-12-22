@@ -13,7 +13,7 @@ locals {
         )] },
       )
       ingressTo = {
-        resources  = [for n in r.projects : "projects/${n}"]
+        resources  = r.resources
         operations = [for s, methods in r.services : merge({ serviceName = s }, s == "*" ? {} : { methodSelectors = [for m in methods : { method = m }] })]
       }
     }]
@@ -27,7 +27,7 @@ locals {
         r.identity_type != null ? { identityType = r.identity_type } : {},
       )
       egressTo = {
-        resources  = [for n in r.projects : "projects/${n}"]
+        resources  = r.resources
         operations = [for s, methods in r.services : merge({ serviceName = s }, s == "*" ? {} : { methodSelectors = [for m in methods : { method = m }] })]
       }
     }]

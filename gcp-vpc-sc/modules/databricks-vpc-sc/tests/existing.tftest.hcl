@@ -99,6 +99,27 @@ run "rejects_staged_projects" {
   }
 }
 
+run "rejects_staged_folders" {
+  command         = plan
+  expect_failures = [var.existing_perimeter]
+  variables {
+    staged = { data_folder_numbers = ["888888888888"] }
+  }
+}
+
+run "names_the_owners_folders_in_its_rules" {
+  command = plan
+  variables {
+    data_project_numbers = []
+    data_folder_numbers  = ["888888888888"]
+  }
+
+  assert {
+    condition     = google_access_context_manager_service_perimeter_dry_run_ingress_policy.this["databricks-control-plane-data"].ingress_to[0].resources == tolist(["folders/888888888888"])
+    error_message = "The rules should admit Databricks to the owner's folder."
+  }
+}
+
 run "rejects_vpc_accessible_services" {
   command         = plan
   expect_failures = [var.existing_perimeter]

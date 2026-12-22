@@ -53,6 +53,8 @@ module "perimeter" {
   regions                  = var.regions
   compute_project_numbers  = var.compute_project_numbers
   data_project_numbers     = var.data_project_numbers
+  compute_folder_numbers   = var.compute_folder_numbers
+  data_folder_numbers      = var.data_folder_numbers
   excluded_project_numbers = var.excluded_project_numbers
   restricted_services      = var.restricted_services
   vpc_accessible_services  = var.vpc_accessible_services

@@ -57,8 +57,20 @@ variable "data_project_numbers" {
   default     = []
 }
 
+variable "compute_folder_numbers" {
+  description = "Folders whose projects Databricks runs in. Read docs/use-cases.md#whole-folders first."
+  type        = list(string)
+  default     = []
+}
+
+variable "data_folder_numbers" {
+  description = "Folders whose projects hold data that Databricks reads or writes."
+  type        = list(string)
+  default     = []
+}
+
 variable "excluded_project_numbers" {
-  description = "Projects that must never be in the perimeter, such as the one with your Terraform state."
+  description = "Projects that must never be in the perimeter, such as the one with your Terraform state. Not checked against what a member folder holds."
   type        = list(string)
   default     = []
 }
@@ -153,6 +165,8 @@ variable "staged" {
   type = object({
     compute_project_numbers = optional(list(string), [])
     data_project_numbers    = optional(list(string), [])
+    compute_folder_numbers  = optional(list(string), [])
+    data_folder_numbers     = optional(list(string), [])
     restricted_services     = optional(list(string), [])
     remove_rules            = optional(list(string), [])
     vpc_accessible_services = optional(list(string))

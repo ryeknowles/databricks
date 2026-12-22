@@ -118,12 +118,17 @@ def operations(services):
     return [{"serviceName": s, "methodSelectors": [{"method": m} for m in methods]} for s, methods in sorted(services.items())]
 
 
-def ingress_rule(title, sources, projects, services, identities=None):
+def members(args, kind):
+    """The perimeter's compute or data members, as the API names them: projects/N and folders/N."""
+    return [f"projects/{n}" for n in getattr(args, f"{kind}_project")] + [f"folders/{n}" for n in getattr(args, f"{kind}_folder")]
+
+
+def ingress_rule(title, sources, resources, services, identities=None):
     who = {"identities": list(identities)} if identities else {"identityType": "ANY_IDENTITY"}
     return {
         "title": title,
         "ingressFrom": {**who, "sources": sources},
-        "ingressTo": {"resources": [f"projects/{p}" for p in projects], "operations": operations(services)},
+        "ingressTo": {"resources": list(resources), "operations": operations(services)},
     }
 
 
@@ -155,7 +160,7 @@ def build_all(args):
 
     control_plane = numbers("control_plane_projects") + numbers("unity_catalog_projects")
     creation = CATALOG["regions"][CREATION_REGION]["control_plane_projects"] if args.workspace_creation else []
-    everything = args.compute_project + args.data_project
+    compute, data = members(args, "compute"), members(args, "data")
     data_services = {"storage.googleapis.com": ["*"]}
     if args.bigquery_federation:
         data_services["bigquery.googleapis.com"] = ["*"]
@@ -164,21 +169,21 @@ def build_all(args):
     ingress = []
     if args.audit_log_project:
         ingress.append(ingress_rule("databricks-audit-log-delivery", projects(numbers("audit_log_projects")),
-                                    args.audit_log_project, {"storage.googleapis.com": ["*"]}, [LOG_DELIVERY]))
-    if args.compute_project:
-        ingress.append(ingress_rule("databricks-control-plane", projects(control_plane + creation), args.compute_project, control_services))
-    if args.data_project:
-        ingress.append(ingress_rule("databricks-control-plane-data", projects(control_plane), args.data_project, data_services))
+                                    [f"projects/{n}" for n in args.audit_log_project], {"storage.googleapis.com": ["*"]}, [LOG_DELIVERY]))
+    if compute:
+        ingress.append(ingress_rule("databricks-control-plane", projects(control_plane + creation), compute, control_services))
+    if data:
+        ingress.append(ingress_rule("databricks-control-plane-data", projects(control_plane), data, data_services))
     if args.serverless_folder:
         folders = [CATALOG["all_regions_serverless_folder"]] if args.serverless_folder == "all" else unique(r["serverless_folder"] for r in regions)
         ingress.append(ingress_rule("databricks-serverless-folder", [{"resource": f"folders/{f}"} for f in folders],
-                                    everything, data_services, args.serverless_identity))
+                                    compute + data, data_services, args.serverless_identity))
     if args.serverless_psc_endpoint:
         endpoints = [{"pscEndpoint": {"forwardingRule": f"//compute.googleapis.com/{e[e.index('projects/'):]}"}} for e in args.serverless_psc_endpoint]
-        ingress.append(ingress_rule("databricks-serverless-psc-endpoint", endpoints, everything, data_services, args.serverless_identity))
+        ingress.append(ingress_rule("databricks-serverless-psc-endpoint", endpoints, compute + data, data_services, args.serverless_identity))
 
     egress = []
-    if args.compute_project and args.classic:
+    if compute and args.classic:
         targets = unique(numbers("asset_projects") + numbers("control_plane_projects"))
         egress.append({
             "title": "databricks-managed-resources",
@@ -189,7 +194,7 @@ def build_all(args):
             },
         })
     tables = numbers("system_tables_projects")
-    if args.compute_project and args.classic and args.system_tables_egress and tables:
+    if compute and args.classic and args.system_tables_egress and tables:
         egress.append({
             "title": "databricks-system-tables",
             "egressFrom": {"identityType": "ANY_IDENTITY"},
@@ -296,11 +301,11 @@ def build_annotated(args, restricted):
     egress = [switch_unrestricted(r, "egress") for r in egress]
     if not args.audit_log_project:
         ingress.append(SwitchOn(ingress_rule("databricks-audit-log-delivery", [{"resource": f"projects/{n}"} for n in unique(n for r in regions for n in r["audit_log_projects"])],
-                                             [PLACEHOLDER_PROJECT], {"storage.googleapis.com": ["*"]}, [LOG_DELIVERY]),
+                                             [f"projects/{PLACEHOLDER_PROJECT}"], {"storage.googleapis.com": ["*"]}, [LOG_DELIVERY]),
                                 "Switch on only if Databricks delivers audit logs to a bucket in the perimeter, and replace the project. "
                                 "--audit-log-project writes this rule for you."))
     tables = unique(n for r in regions for n in r["system_tables_projects"])
-    if args.compute_project and args.classic and tables and not args.system_tables_egress:
+    if members(args, "compute") and args.classic and tables and not args.system_tables_egress:
         egress.append(SwitchOn({"title": "databricks-system-tables", "egressFrom": {"identityType": "ANY_IDENTITY"},
                                 "egressTo": {"resources": [f"projects/{n}" for n in tables], "operations": [operation("storage.googleapis.com")]}},
                                "Switch on only if the violation log shows classic compute calling this project. "
@@ -372,6 +377,13 @@ def describe(value, title, args):
         return text + "".join(f"; also {article(FIELD_NAMES[f])} {FIELD_NAMES[f]}, {where(fields[f], args)}" for f in others)
     if match := re.fullmatch(r"folders/(\d+)", value):
         folder = match.group(1)
+        if folder in args.labels:
+            args.used_labels.add(folder)
+            return args.labels[folder]
+        if folder in args.compute_folder:
+            return "your folder of projects where Databricks runs (--compute-folder)"
+        if folder in args.data_folder:
+            return "your folder of data projects (--data-folder)"
         if folder == CATALOG["all_regions_serverless_folder"]:
             return "Databricks serverless compute, all regions (the parent folder Databricks recommends)"
         return next((f"Databricks serverless compute, {r}" for r, d in CATALOG["regions"].items() if d["serverless_folder"] == folder), None)
@@ -473,7 +485,7 @@ CONTINUE = " \\\n"
 
 
 def commands(args, out, ingress, egress, restricted=None):
-    members = ",".join(f"projects/{p}" for p in args.compute_project + args.data_project)
+    resources = ",".join(members(args, "compute") + members(args, "data"))
     create = CONTINUE.join([
         f"  --perimeter-restricted-services={','.join(SERVICES if restricted is None else sorted(restricted))}",
         *[f"  --perimeter-{d}-policies={shell_path(out / (d + '.yaml'))}" for d, rules in (("ingress", ingress), ("egress", egress)) if rules],
@@ -495,7 +507,7 @@ gcloud access-context-manager perimeters dry-run create {args.name} \\
   --policy=POLICY_NUMBER \\
   --perimeter-title={args.name} \\
   --perimeter-type=regular \\
-  --perimeter-resources={members} \\
+  --perimeter-resources={resources} \\
 {create}
 
 2. After you change a rule file, update the dry run:
@@ -552,15 +564,15 @@ def storage_warning(restricted, annotated=False, merged=False):
 
 
 def merge_warnings(config, ingress, egress, annotated=False):
-    members = set(config.get("resources", []))
+    listed = set(config.get("resources", []))
     targets = unique(p for r in ingress for p in r["ingressTo"]["resources"])
     warnings = []
-    folders = sorted(m for m in members if m.startswith("folders/"))
-    if missing := [p for p in targets if p not in members]:
-        inherited = (f"The perimeter also holds {', '.join(folders)}, which covers every project inside. Check each project with: "
-                     "gcloud access-context-manager lookup-configured-perimeter --resource=PROJECT. If one isn't covered, agree" if folders else "Agree")
+    folders = sorted(m for m in listed if m.startswith("folders/"))
+    if missing := [p for p in targets if p not in listed]:
+        inherited = (f"The perimeter also holds {', '.join(folders)}, which covers every project inside. Check each of them with: "
+                     "gcloud access-context-manager lookup-configured-perimeter --resource=NAME. If one isn't covered, agree" if folders else "Agree")
         warnings.append(f"Not listed in the perimeter's resources: {', '.join(missing)}. {inherited} with the owner to add {'it' if folders else 'them'}, for example with "
-                        f"--add-resources={'PROJECT' if folders else ','.join(missing)} on the dry-run update.")
+                        f"--add-resources={'NAME' if folders else ','.join(missing)} on the dry-run update.")
     if warning := storage_warning(config.get("restrictedServices", []), annotated, merged=True):
         warnings.append(warning)
     titles = {r["title"] for r in ingress + egress}
@@ -678,6 +690,9 @@ def parse_args(argv=None):
     parser.add_argument("--region", action="append", required=True, choices=sorted(CATALOG["regions"]), metavar="REGION", help="workspace region; repeat for more")
     parser.add_argument("--compute-project", action="append", default=[], metavar="NUMBER", help="project Databricks runs in; repeat for more")
     parser.add_argument("--data-project", action="append", default=[], metavar="NUMBER", help="other project with data; repeat for more")
+    parser.add_argument("--compute-folder", action="append", default=[], metavar="NUMBER",
+                        help="folder whose projects Databricks runs in, now and later; repeat for more. Read docs/use-cases.md#whole-folders first")
+    parser.add_argument("--data-folder", action="append", default=[], metavar="NUMBER", help="folder whose projects hold data; repeat for more")
     parser.add_argument("--no-classic", dest="classic", action="store_false", help="serverless only, no clusters in your VPC")
     parser.add_argument("--workspace-creation", action="store_true", help="also admit the us-central1 control plane, needed while you create workspaces")
     parser.add_argument("--serverless-folder", choices=["all", "regional"], help="admit the Databricks serverless folder")
@@ -695,7 +710,7 @@ def parse_args(argv=None):
                         help="a service the perimeter restricts today, for a perimeter you don't export with --merge-with; repeat for more. "
                              "Rules for other services are left out, or with --annotate written as entries to switch on later")
     parser.add_argument("--label", action="append", default=[], metavar="VALUE=TEXT",
-                        help="with --annotate, the comment for one of your projects or accounts, for example 111111111111=prod workspace project")
+                        help="with --annotate, the comment for one of your projects, folders or accounts, for example 111111111111=prod workspace project")
     parser.add_argument("--name", default="databricks", help="perimeter name: a letter, then letters, digits and underscores (default: databricks)")
     parser.add_argument("--merge-with", type=Path, metavar="FILE",
                         help="add the rules to an existing perimeter: JSON from gcloud access-context-manager perimeters describe NAME --policy=POLICY --format=json")
@@ -707,11 +722,17 @@ def parse_args(argv=None):
             parser.error(f"{value!r} is not a project number. Find it with: gcloud projects describe PROJECT_ID --format='value(projectNumber)'")
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,49}", args.name):
         parser.error(f"{args.name!r} isn't a perimeter name: start with a letter, then up to 49 letters, digits and underscores")
-    if not args.compute_project + args.data_project:
-        parser.error("give at least one --compute-project or --data-project")
+    for value in args.compute_folder + args.data_folder:
+        if not re.fullmatch(r"[0-9]+", value):
+            parser.error(f"{value!r} is not a folder number. Find it with: gcloud resource-manager folders list --organization=ORG_ID")
+    if not members(args, "compute") + members(args, "data"):
+        parser.error("give at least one --compute-project, --data-project, --compute-folder or --data-folder")
     if set(args.compute_project) & set(args.data_project):
         parser.error("list each project once, as --compute-project or --data-project")
-    if not set(args.audit_log_project) <= set(args.compute_project + args.data_project):
+    if set(args.compute_folder) & set(args.data_folder):
+        parser.error("list each folder once, as --compute-folder or --data-folder")
+    # A folder can hold the project, and only Google Cloud knows whether it does.
+    if not set(args.audit_log_project) <= set(args.compute_project + args.data_project) and not args.compute_folder + args.data_folder:
         parser.error("--audit-log-project must be one of the perimeter's projects")
     for identity in args.serverless_identity:
         if not re.fullmatch(r"(user|group|serviceAccount):[^@\s]+@[^@\s]+|principal(Set)?://\S+", identity):
@@ -729,8 +750,8 @@ def parse_args(argv=None):
             parser.error(f"{service!r} isn't a service name, for example storage.googleapis.com")
     if args.restricted_service and args.merge_with:
         parser.error("--merge-with reads the restricted services from the export; leave out --restricted-service")
-    if args.system_tables_egress and not (args.classic and args.compute_project):
-        parser.error("--system-tables-egress is for classic compute: it needs a --compute-project, without --no-classic")
+    if args.system_tables_egress and not (args.classic and members(args, "compute")):
+        parser.error("--system-tables-egress is for classic compute: it needs a --compute-project or --compute-folder, without --no-classic")
     if args.label and not args.annotate:
         parser.error("--label needs --annotate")
     args.labels, args.used_labels = {}, set()
@@ -824,7 +845,7 @@ def main():
               "accounts with --serverless-identity instead, unless you have a reason not to.")
     for value in args.labels:
         if value not in args.used_labels:
-            print(f"Warning: --label {value} matches nothing in Databricks' rules, so it wasn't used. Give a project number, "
+            print(f"Warning: --label {value} matches nothing in Databricks' rules, so it wasn't used. Give a project or folder number, "
                   "or an account with its prefix as it appears in the files, such as serviceAccount:NAME@PROJECT.iam.gserviceaccount.com.")
     print(f"\nCheck the files before you apply them: python scripts/check_rules.py {shell_path(args.out / 'ingress.yaml')} {shell_path(args.out / 'egress.yaml')}")
     if args.merge_with:

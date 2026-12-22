@@ -9,9 +9,10 @@ access_levels = {
 }
 
 ingress_rules = {
-  # The downloads use signed URLs, so the caller isn't one of your users.
-  # Google's workaround for signed URLs is ANY_IDENTITY; the network source and
-  # the single read method are what limit this rule.
+  # The downloads use signed URLs. Google checks the account that signed the URL,
+  # not the person downloading. The network source and the single read method are
+  # what limit this rule. To name the signing account instead of ANY_IDENTITY,
+  # see docs/operate.md#name-the-callers-of-a-broad-rule.
   "cloud-fetch-downloads" = {
     identity_type        = "ANY_IDENTITY"
     source_access_levels = ["bi_servers"]

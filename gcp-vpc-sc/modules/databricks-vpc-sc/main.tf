@@ -34,7 +34,7 @@ resource "google_access_context_manager_service_perimeter" "this" {
   # spec is the dry run and is always present. status is what's enforced. They
   # are written out twice because a dynamic block can't choose its own name.
   spec {
-    resources           = [for n in concat(local.configs.dry_run.compute, local.configs.dry_run.data) : "projects/${n}"]
+    resources           = concat(local.configs.dry_run.compute, local.configs.dry_run.data)
     restricted_services = local.configs.dry_run.services
 
     dynamic "vpc_accessible_services" {
@@ -67,7 +67,7 @@ resource "google_access_context_manager_service_perimeter" "this" {
           }
         }
         ingress_to {
-          resources = [for n in ingress_policies.value.projects : "projects/${n}"]
+          resources = ingress_policies.value.resources
           dynamic "operations" {
             for_each = ingress_policies.value.services
             content {
@@ -93,7 +93,7 @@ resource "google_access_context_manager_service_perimeter" "this" {
           identity_type = egress_policies.value.identity_type
         }
         egress_to {
-          resources = [for n in egress_policies.value.projects : "projects/${n}"]
+          resources = egress_policies.value.resources
           dynamic "operations" {
             for_each = egress_policies.value.services
             content {
@@ -114,7 +114,7 @@ resource "google_access_context_manager_service_perimeter" "this" {
   dynamic "status" {
     for_each = var.enforce ? [1] : []
     content {
-      resources           = [for n in concat(local.configs.enforced.compute, local.configs.enforced.data) : "projects/${n}"]
+      resources           = concat(local.configs.enforced.compute, local.configs.enforced.data)
       restricted_services = local.configs.enforced.services
 
       dynamic "vpc_accessible_services" {
@@ -147,7 +147,7 @@ resource "google_access_context_manager_service_perimeter" "this" {
             }
           }
           ingress_to {
-            resources = [for n in ingress_policies.value.projects : "projects/${n}"]
+            resources = ingress_policies.value.resources
             dynamic "operations" {
               for_each = ingress_policies.value.services
               content {
@@ -173,7 +173,7 @@ resource "google_access_context_manager_service_perimeter" "this" {
             identity_type = egress_policies.value.identity_type
           }
           egress_to {
-            resources = [for n in egress_policies.value.projects : "projects/${n}"]
+            resources = egress_policies.value.resources
             dynamic "operations" {
               for_each = egress_policies.value.services
               content {

@@ -62,10 +62,26 @@ ingress_rules = {
 
   # Hosted CI runners have no stable address, so this rule relies on the
   # identity alone. If your runners have fixed addresses, use an access level.
+  # It covers creating projects' resources, not reading data: no BigQuery, and
+  # buckets but not the objects in them. Add only what your pipeline manages;
+  # docs/use-cases.md#people-and-pipelines says what it may need.
   "terraform-pipeline" = {
     identities    = ["serviceAccount:terraform@my-cicd.iam.gserviceaccount.com"]
     from_anywhere = true
-    services      = { "*" = ["*"] }
+    services = {
+      "cloudresourcemanager.googleapis.com" = ["*"]
+      "compute.googleapis.com"              = ["*"]
+      "iam.googleapis.com"                  = ["*"]
+      "serviceusage.googleapis.com"         = ["*"]
+      "storage.googleapis.com" = [
+        "google.storage.buckets.create",
+        "google.storage.buckets.get",
+        "google.storage.buckets.getIamPolicy",
+        "google.storage.buckets.list",
+        "google.storage.buckets.setIamPolicy",
+        "google.storage.buckets.update",
+      ]
+    }
   }
 }
 
