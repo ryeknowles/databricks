@@ -142,7 +142,7 @@ Since December 2026, one entry can name every service agent of a project:
 identities = ["principalSet://cloudresourcemanager.googleapis.com/projects/222222222222/type/ServiceAgent"]
 ```
 
-Use the number of the project with the encrypted buckets, disks or datasets, not the key's, and add an entry for each such project. [Try it in the dry run first](operate.md#name-the-callers-of-a-broad-rule), which shows any caller it misses. We tested it in the dry run, not enforced.
+Use the number of the project with the encrypted buckets, disks or datasets, not the key's, and add an entry for each such project. [Try it in the dry run first](operate.md#name-the-callers-of-a-broad-rule), which shows any caller it misses. We tested it that way, then enforced it.
 
 If the key project can be inside the perimeter, you don't need the rule.
 
