@@ -18,7 +18,7 @@ In an enforced perimeter around a us-central1 workspace on classic compute, betw
 | Network Connectivity Center spoke across the perimeter | Refused until an egress rule for `NetworksService.Get` was added |
 | Egress to a project in another organization | Refused, with no entry in our logs |
 | Who uses customer-managed keys in another project | With the `ANY_IDENTITY` rule out of the dry run, a job on a new cluster, which also wrote to BigQuery, logged three callers, all Google's service agents for the workspace's project: Cloud Storage, Compute Engine (disks) and BigQuery (its dataset had a key too). No Databricks account called |
-| Naming those service agents as one set, **in the dry run** | The entries stopped about a minute after the change. Nothing more was logged for reads of encrypted files or a second run of the same job, whose disks were encrypted with the key |
+| Naming those service agents as one set, **in the dry run** | The entries stopped about a minute after the change. Nothing more was logged for reads of encrypted files or a second run of the same job, whose disks were encrypted with the key. An uncached read of an encrypted BigQuery table over an hour later logged nothing either |
 | Denials in a log bucket outside the perimeter, and the alert | Work |
 
 That perimeter used **one** control plane rule that covered every project, every API and the audit log delivery projects, as in Databricks' example.
